@@ -1,0 +1,8 @@
+{
+  "main": "dist/cli.mjs",
+  "mainFormat": "module",
+  "output": "dist/publish",
+  "disableExperimentalSEAWarning": true,
+  "execArgvExtension": "none",
+  "executable": "dist/node"
+}

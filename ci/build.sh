@@ -1,0 +1,13 @@
+#!/bin/sh
+# Builds dist/publish for this Linux machine. Needs strip, from binutils.
+set -eu
+
+rm -rf dist
+mkdir dist
+node_modules/.bin/esbuild src/cli.js --bundle --platform=node --format=esm --outfile=dist/cli.mjs
+
+# Strip Node before adding our code. Stripping the finished binary breaks it.
+cp "$(node -p process.execPath)" dist/node
+strip dist/node
+node --build-sea sea.json
+rm dist/node
