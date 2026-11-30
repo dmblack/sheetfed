@@ -1,0 +1,115 @@
+// Tests the real command. Set PUBLISH to a compiled binary to test that instead of the source.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { after, before, test } from 'node:test'
+
+const browser = process.env.BROWSER
+const [command, ...prefix] = process.env.PUBLISH
+  ? [resolve(process.env.PUBLISH)] : [process.execPath, resolve(import.meta.dirname, '../src/cli.js')]
+let root
+let temp
+before(() => {
+  assert.ok(browser, 'Set BROWSER to a Chromium executable.')
+  root = mkdtempSync(join(tmpdir(), 'cli-test-'))
+  temp = join(root, 'tmp-') // A private temp folder makes leftover browser profiles easy to find.
+  temp = mkdtempSync(temp)
+})
+after(() => root && rmSync(root, { recursive: true, force: true }))
+
+const path = (name) => join(root, name)
+function job(extra = {}) {
+  writeFileSync(path('document.html'), '<!doctype html><title>T</title><p>x')
+  writeFileSync(path('job.json'), JSON.stringify({ document: 'document.html', target: { type: 'pdf' }, ...extra }))
+  return path('job.json')
+}
+function start(args, env = {}) {
+  const { STRICT_MARKINGS, CLASSIFICATION, DLM, ...clean } = process.env
+  const child = spawn(command, [...prefix, ...args], { env: { ...clean, TMPDIR: temp, ...env } })
+  const out = []
+  let err = ''
+  child.stdout.on('data', (data) => out.push(data))
+  child.stderr.on('data', (data) => (err += data))
+  const done = new Promise((finish) => child.on('close', (code) => finish({ code, out: Buffer.concat(out), err })))
+  return { child, done }
+}
+const run = (args, env) => start(args, env).done
+
+test('each kind of failure has its own exit code and leaves no PDF', async () => {
+  const output = path('none.pdf')
+  const args = (file) => [file, output, '--browser', browser]
+  const marked = { markings: { classification: 'SECRET' }, page: { margins: '20mm' } }
+  writeFileSync(path('bad.json'), '{bad')
+  assert.equal((await run([])).code, 2)
+  assert.equal((await run(['--nope'])).code, 2)
+  assert.equal((await run(args(path('missing.json')))).code, 2)
+  assert.equal((await run(args(path('bad.json')))).code, 2)
+  assert.equal((await run(args(job({ marking: {} })))).code, 2)
+  assert.equal((await run(args(job({ target: { type: 'pdf', conformance: 'PDF/A-2b' } })))).code, 2)
+  assert.equal((await run(args(job(marked)), { STRICT_MARKINGS: '1' })).code, 3)
+  assert.equal((await run([...args(job(marked)), '--strict'])).code, 3)
+  assert.equal((await run([job(), output, '--browser', '/does/not/exist'])).code, 1)
+  assert.equal(existsSync(output), false)
+})
+
+test('help and version go to standard output', async () => {
+  const help = await run(['--help'])
+  assert.deepEqual([help.code, help.err], [0, ''])
+  assert.match(help.out.toString(), /Exit codes/)
+  assert.match((await run(['--version'])).out.toString(), /^\d+\.\d+\.\d+\n$/)
+})
+
+test('"-" writes only the PDF to standard output', async () => {
+  const { code, out, err } = await run([job(), '-', '--browser', browser])
+  assert.deepEqual([code, err, out.subarray(0, 5).toString()], [0, '', '%PDF-'])
+  assert.match(out.subarray(-8).toString(), /%%EOF/)
+})
+
+test('loads ES module and CommonJS finishers, and their own dependencies', async () => {
+  writeFileSync(path('suffix.mjs'), 'export const suffix = "%esm\\n"')
+  writeFileSync(path('one.mjs'), `import { suffix } from './suffix.mjs'
+    export default { name: 'one', run: (pdf) => Buffer.concat([pdf, Buffer.from(suffix)]) }`)
+  writeFileSync(path('two.cjs'), `module.exports = { name: 'two', run: (pdf) => Buffer.concat([pdf, Buffer.from('%cjs\\n')]) }`)
+  writeFileSync(path('empty.mjs'), 'export default {}')
+  const args = [job(), path('finished.pdf'), '--browser', browser]
+  const { code, err } = await run([...args, '--finish', path('one.mjs'), '--finish', path('two.cjs')])
+  assert.equal(code, 0, err)
+  assert.match(readFileSync(path('finished.pdf'), 'latin1'), /%esm\n%cjs\n$/)
+  assert.equal((await run([...args, '--finish', path('empty.mjs')])).code, 2)
+})
+
+test('a failed save keeps the existing PDF', { skip: process.platform === 'win32' }, async () => {
+  const output = path('keep.pdf')
+  writeFileSync(output, 'ORIGINAL')
+  // Grow the PDF in this process only, then exceed a file size limit that Chromium stays under.
+  writeFileSync(path('grow.mjs'), `export default { name: 'grow', run: (pdf) => Buffer.concat([pdf, Buffer.alloc(200e6)]) }`)
+  const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`
+  const line = [command, ...prefix, job(), output, '--browser', browser, '--finish', path('grow.mjs')].map(quote).join(' ')
+  const child = spawn('bash', ['-c', `trap '' XFSZ; ulimit -f 100000; exec ${line}`], { env: { ...process.env, TMPDIR: temp } })
+  let err = ''
+  child.stderr.on('data', (data) => (err += data))
+  const code = await new Promise((done) => child.on('close', done))
+  assert.equal(code, 1, err)
+  assert.match(err, /EFBIG/)
+  assert.equal(readFileSync(output, 'utf8'), 'ORIGINAL')
+  assert.deepEqual(readdirSync(root).filter((name) => name.endsWith('.partial')), [])
+})
+
+for (const [signal, expected] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+  test(`${signal} stops the job and removes the browser profile`, { skip: process.platform === 'win32' }, async () => {
+    writeFileSync(path('hang.js'), 'window.publishReady = new Promise(() => {})')
+    const output = path(`${signal}.pdf`)
+    const { child, done } = start([job({ scripts: ['hang.js'] }), output, '--browser', browser])
+    const profiles = () => readdirSync(temp).filter((name) => name.startsWith('publish-'))
+    while (!profiles().length && child.exitCode === null) await new Promise((next) => setTimeout(next, 20))
+    await new Promise((next) => setTimeout(next, 1000))
+    assert.equal(profiles().length, 1)
+    child.kill(signal)
+    const { code, err } = await done
+    assert.deepEqual([code, err], [expected, `Stopped by ${signal}.\n`])
+    assert.deepEqual(profiles(), [])
+    assert.equal(existsSync(output), false)
+  })
+}

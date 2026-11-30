@@ -1,0 +1,101 @@
+import { readFile, realpath } from 'node:fs/promises'
+import { resolve, sep } from 'node:path'
+
+/** The job itself is wrong. Retrying it unchanged will not help. */
+export class JobError extends Error {}
+
+const PAGE_VALUE = /^[\w.#%(), -]+$/
+const MARKING = /^(?=.*\S)[^\p{Cc}]{1,80}$/u // One line each, so the bands fit in BAND_MM.
+const BAND_MM = 15
+const UNITS = { mm: 1, cm: 10, in: 25.4, pt: 25.4 / 72, px: 25.4 / 96 }
+
+function requireBandSpace(margins = '') {
+  const sizes = margins.trim().split(/\s+/).map((value) => {
+    const [, number, unit] = /^(\d+(?:\.\d+)?)(mm|cm|in|pt|px)$/.exec(value) ?? []
+    return number * UNITS[unit]
+  })
+  const [top, , bottom = top] = sizes
+  if (sizes.length > 4 || sizes.some(Number.isNaN) || top < BAND_MM || bottom < BAND_MM) {
+    throw new JobError(`Markings need page.margins with at least ${BAND_MM}mm at the top and bottom.`)
+  }
+}
+
+// Unknown fields are errors: a misspelt "markings" must not produce an unmarked document.
+function only(value, where, ...keys) {
+  if (value === undefined) return
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new JobError(`${where} must be an object.`)
+  const unknown = Object.keys(value).find((key) => !keys.includes(key))
+  if (unknown) throw new JobError(`Unknown field: ${where}.${unknown}`)
+}
+
+function text(value, where, pattern = /\S/) {
+  if (value !== undefined && (typeof value !== 'string' || !pattern.test(value))) throw new JobError(`Invalid ${where}.`)
+}
+
+function list(value, where) {
+  if (value !== undefined && !Array.isArray(value)) throw new JobError(`${where} must be a list.`)
+  return value ?? []
+}
+
+function required(value, where) {
+  if (value === undefined) throw new JobError(`Missing ${where}.`)
+  text(value, where)
+}
+
+export function validate(job) {
+  only(job, 'job', 'document', 'fonts', 'styles', 'style', 'scripts', 'page', 'markings', 'target')
+  required(job?.document, 'document')
+  for (const name of ['styles', 'scripts']) list(job[name], name).forEach((path) => required(path, name))
+  for (const font of list(job.fonts, 'fonts')) {
+    only(font, 'font', 'family', 'source', 'weight', 'style')
+    required(font?.family, 'font.family')
+    required(font?.source, 'font.source')
+    text(font.weight, 'font.weight')
+    text(font.style, 'font.style')
+  }
+  only(job.style, 'style', ...Object.keys(job.style ?? {}))
+  for (const [name, value] of Object.entries(job.style ?? {})) {
+    text(name, 'style name', /^[a-z][A-Za-z0-9]*$/)
+    required(value, `style.${name}`)
+  }
+  only(job.page, 'page', 'size', 'orientation', 'margins', 'border', 'padding', 'numbers')
+  for (const name of ['size', 'margins', 'border', 'padding']) text(job.page?.[name], `page.${name}`, PAGE_VALUE)
+  text(job.page?.orientation, 'page.orientation', /^(portrait|landscape)$/)
+  if (![undefined, true, false].includes(job.page?.numbers)) throw new JobError('Invalid page.numbers.')
+  only(job.markings, 'markings', 'classification', 'handling', 'color')
+  text(job.markings?.classification, 'markings.classification', MARKING)
+  text(job.markings?.handling, 'markings.handling', MARKING)
+  text(job.markings?.color, 'markings.color', /^#[0-9a-fA-F]{6}$/)
+  if (job.markings?.classification || job.markings?.handling) requireBandSpace(job.page?.margins)
+  only(job.target, 'target', 'type', 'date', 'attachments', 'conformance')
+  if (job.target?.type !== 'pdf') throw new JobError('target.type must be "pdf".')
+  text(job.target.conformance, 'target.conformance')
+  if (job.target.date !== undefined) {
+    const time = new Date(job.target.date)
+    const iso = Number.isNaN(time.getTime()) ? '' : time.toISOString().replace('.000Z', 'Z')
+    if (iso !== job.target.date || !/^\d{4}-/.test(iso)) {
+      throw new JobError('target.date must look like 2026-12-01T00:00:00Z.')
+    }
+  }
+  const names = new Set()
+  for (const file of list(job.target.attachments, 'target.attachments')) {
+    only(file, 'attachment', 'name', 'source', 'mediaType', 'description')
+    required(file?.name, 'attachment.name')
+    required(file?.source, 'attachment.source')
+    text(file.mediaType, 'attachment.mediaType')
+    text(file.description, 'attachment.description')
+    if (names.has(file.name)) throw new JobError(`Duplicate attachment: ${file.name}`)
+    names.add(file.name)
+  }
+}
+
+/** Returns a reader that can only open files inside root, including when they are symbolic links. */
+export async function reader(root) {
+  const base = await realpath(root)
+  const prefix = base.endsWith(sep) ? base : base + sep
+  return async (path) => {
+    const file = await realpath(resolve(base, path))
+    if (!file.startsWith(prefix)) throw new Error(`Outside the job folder: ${path}`)
+    return readFile(file)
+  }
+}

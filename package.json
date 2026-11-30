@@ -1,0 +1,23 @@
+{
+  "name": "publisher-working-title",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/publish.js",
+    "./chromium": "./src/chromium.js"
+  },
+  "bin": {
+    "publish": "src/cli.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test",
+    "build": "sh ci/build.sh"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
