@@ -42,4 +42,4 @@ Our tests also pass on Debian's full Chromium and headless shell packages.
 
 ## Review this decision if
 
-Chromium removes or restricts `printToPDF`, we cannot keep up with security updates, or a requirement such as PDF/UA cannot be met.
+Chromium removes or restricts `printToPDF`, we cannot keep up with security updates, or it no longer supports the [mission](../mission.md).

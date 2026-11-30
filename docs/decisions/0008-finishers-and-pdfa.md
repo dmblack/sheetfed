@@ -1,21 +1,36 @@
-# 0008: Use finishers for attachments and PDF/A
+# 0008: Use finishers for attachments, and leave PDF/A to callers
 
-- **Status:** Accepted (finishers); Undecided (PDF/A)
+- **Status:** Accepted
 - **Date:** 2026-12-01
+
+## Context
+
+Chromium cannot add attachments, and its `printToPDF` command has no PDF/A option. PDF/A is designed for long-term preservation. Sheetfed's [mission](../mission.md) is only to publish, so it does not require PDF/A.
 
 ## Decision
 
-Finishers are supplied by the caller and change the PDF after printing, in order. A job that asks for attachments or conformance is refused unless a finisher says it handles that feature.
+Finishers are supplied by the caller and change the PDF after printing, in order. A job with attachments is refused unless a finisher says it handles them.
 
-**Undecided:** whether PDF/A belongs in Sheetfed. The mission must be agreed first, and the answer should follow from it. `target.conformance` is in the prototype, but does not mean that PDF/A is a requirement.
+PDF/A is outside Sheetfed's scope. It does not pass the mission's three questions:
+
+1. **Part of publishing with Chromium?** No. The PDF would have to be changed after Chromium prints it.
+2. **Has to be in the core?** No. A supplied tool can do it.
+3. **Small and general?** No. It would add a converter, a validator and the rules of a particular standard.
+
+The prototype's `target.conformance` setting has been removed. It looked like a promise, but Sheetfed only checked that a finisher said it handled conformance, not that the PDF met a standard. `target.attachments` remains because it lists files to include and does not claim that the PDF meets a standard.
 
 ## Evidence
 
 - pdf-lib embedded a test attachment with identical bytes.
-- Ghostscript 10.05.1 labelled its output as PDF/A but left out the output intent and removed the accessibility tags. A PDF/A label therefore does not prove conformance.
+- In a test, Ghostscript 10.05.1 labelled its output as PDF/A but left out the output intent and removed the accessibility tags. A label alone does not prove conformance.
 
 ## Consequences
 
-- **Sheetfed does not produce or check PDF/A.**
-- The publisher trusts what finishers say they handle. It only checks that their output starts like a PDF.
-- Finishers are outside the publisher's time limit and must handle stop requests, dates and IDs themselves.
+- Callers can create PDF/A with a finisher, but a job file cannot require it. They must add the finisher and check the result.
+- Jobs that include `target.conformance` are now refused because the field is unknown.
+- Sheetfed trusts what finishers say they handle. It only checks that their output starts like a PDF.
+- Finishers are outside Sheetfed's time limit and must handle stop requests, dates and IDs themselves.
+
+## Review this decision if
+
+Long-term preservation becomes part of the mission. One use that needs PDF/A is not enough, because a finisher can handle it.

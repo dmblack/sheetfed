@@ -67,9 +67,8 @@ export function validate(job) {
   text(job.markings?.handling, 'markings.handling', MARKING)
   text(job.markings?.color, 'markings.color', /^#[0-9a-fA-F]{6}$/)
   if (job.markings?.classification || job.markings?.handling) requireBandSpace(job.page?.margins)
-  only(job.target, 'target', 'type', 'date', 'attachments', 'conformance')
+  only(job.target, 'target', 'type', 'date', 'attachments')
   if (job.target?.type !== 'pdf') throw new JobError('target.type must be "pdf".')
-  text(job.target.conformance, 'target.conformance')
   if (job.target.date !== undefined) {
     const time = new Date(job.target.date)
     const iso = Number.isNaN(time.getTime()) ? '' : time.toISOString().replace('.000Z', 'Z')

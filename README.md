@@ -4,6 +4,8 @@ Publishes an HTML document to PDF with headless Chromium™.
 
 It is a thin layer with no npm dependencies. The caller supplies everything else: the browser, document, fonts, stylesheets, layout scripts, attachments and PDF tools. It knows nothing about where the document came from or what it contains.
 
+Sheetfed only publishes. It does not convert source content, or store, archive or otherwise manage documents. See the [mission](docs/mission.md) for its scope and why it exists.
+
 **Status:** working prototype. All tests pass on Linux with Node 26, using Debian's `chromium` and `chromium-headless-shell` 156.0.8078.114. The job format may change. See the [design decisions](docs/decisions/README.md) and [release checklist](docs/release-checklist.md).
 
 ## Use
@@ -87,7 +89,6 @@ Only `document` and `target.type` are required. Unknown fields are errors, so a 
 | `markings` | Prints `classification` and `handling` at the top and bottom of every page. `color` is optional. |
 | `target.date` | Replaces Chromium's PDF dates so that output can be reproduced. If omitted, the current time is used. |
 | `target.attachments` | Files to embed: `name`, `source`, and optional `mediaType` and `description`. Needs a finisher. |
-| `target.conformance` | A level such as `PDF/A-2b`. Needs a finisher. |
 
 Files must be inside the job folder, and symbolic links cannot point outside it. Missing files and blocked page requests stop publishing. The tests confirm that fetches, frames, workers and WebSockets cannot reach a local server. This is **not a sandbox for untrusted documents or scripts**; other network routes, such as WebRTC, have not been tested. Chromium's own sandbox stays on.
 
@@ -125,20 +126,20 @@ The publisher does not choose a page size by locale. The caller chooses, for exa
 
 ## Finishers
 
-Chromium cannot add attachments or produce PDF/A, so these need a finisher. Finishers run in order on the printed PDF:
+Finishers are supplied tools that change the PDF after Chromium prints it. Chromium cannot add attachments, so those need one. Finishers run in order on the printed PDF:
 
 ```js
 { name: 'example', handles: ['attachments'], async run(pdf, job, read, signal) { return pdf } }
 ```
 
-A job that asks for attachments or conformance is refused unless a finisher says it handles that feature. The publisher checks only that each finisher returns something that looks like a PDF. The finisher must check its own result.
+A job with attachments is refused unless a finisher says it handles `attachments`. The publisher checks only that each finisher returns something that looks like a PDF. The finisher must check its own result.
 
 Finishers are code, so a job file cannot name them. Pass them to the library, or use `--finish module.js` with the finisher as the module's default export. Repeat the option to add more.
 
 - `examples/finishers/attachments.js` exports a function that takes `PDFDocument` from pdf-lib.
 - `examples/finishers/command.js` exports `external`, which wraps any command-line PDF tool.
 
-**Sheetfed does not produce or check PDF/A.** Whether it should be part of Sheetfed is undecided and depends on the project's mission. `target.conformance` only requires a finisher that says it handles conformance. It does not check the result, and a PDF/A label alone does not prove conformance. See [decision 0008](docs/decisions/0008-finishers-and-pdfa.md).
+PDF/A is outside Sheetfed's scope. Callers who need it can supply a finisher, and are responsible for checking the result. See [decision 0008](docs/decisions/0008-finishers-and-pdfa.md).
 
 ## Reproducibility
 
@@ -201,7 +202,7 @@ The two `unconfined` options let Chromium start its own sandbox. They are for te
 
 **Release (not set up yet):** from one commit, test the source and binary on each supported browser. Publish the binary with its SHA-256 hash, signature, licences (including Node's) and software bill of materials (SBOM).
 
-**Run in production:** use one process and one browser per job, as an unprivileged user, with CPU, memory and overall time limits. Use a private temporary folder that is cleared if a process is killed. Record the job, the PDF's hash, and the tool, browser and font versions. Retry code 1 only when the cause may be temporary; codes 2 and 3 need a change first.
+**Run in production:** use one process and one browser per job, as an unprivileged user, with CPU, memory and overall time limits. Use a private temporary folder that is cleared if a process is killed. Retry code 1 only when the cause may be temporary; codes 2 and 3 need a change first.
 
 **Update:** Chromium's stable channel gets [a major version every two weeks and security updates weekly](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/process/release_cycle.md). Update the browser separately from the publisher, then run the tests and compare sample PDFs. Fixing a version should make updates deliberate, not delay security fixes. To roll back, return to the last tested set of versions, unless that would bring back a security problem.
 

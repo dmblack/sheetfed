@@ -6,10 +6,10 @@ Complete every item before tagging a release candidate. An unticked item is unfi
 
 - [ ] Trademark check for the name Sheetfed
 - [x] Licence: MIT
-- [ ] Mission agreed
+- [x] [Mission](mission.md) agreed
 - [ ] Version number, such as `0.1.0-rc.1`
 - [ ] Review of every **Implemented** or **Proposed** [decision](decisions/README.md)
-- [ ] PDF/A decision, based on the agreed mission, including whether to keep `target.conformance`
+- [x] PDF/A decision: out of scope, and `target.conformance` removed
 
 ## Build and check
 

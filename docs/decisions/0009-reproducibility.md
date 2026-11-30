@@ -17,7 +17,7 @@ Skia, Chromium's PDF library, says its [threaded and PDF/A modes](https://github
 | Same layout, within a set tolerance | Tested setups, especially for Chromium updates | Not built |
 | Same bytes | One fixed setup | Repeat runs are tested on one machine |
 
-`target.date` replaces the times Chromium adds. Treat the published PDF as the official copy and keep its SHA-256 hash, because it may not be possible to recreate it later.
+`target.date` replaces the times Chromium adds. It may not be possible to recreate a PDF later. How published documents are kept is outside Sheetfed's [scope](../mission.md).
 
 ## Evidence
 

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 /**
- * Runs any external PDF tool, such as a PDF/A converter. It must exit non-zero on failure.
+ * Runs any external PDF tool. It must exit non-zero on failure.
  * command(input, output, job) returns [executable, ...arguments]. No shell is used.
  */
 export const external = ({ name, handles, command }) => ({

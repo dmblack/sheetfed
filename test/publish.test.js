@@ -173,13 +173,11 @@ test('scripts, frames, workers and sockets cannot reach a local server', async (
   }
 })
 
-test('finishers run in order and requested features are never skipped', async () => {
-  const target = { type: 'pdf', conformance: 'PDF/A-2b' }
-  await assert.rejects(run(job('<p>', { target })), /needs a finisher that handles "conformance"/)
+test('finishers run in order and requested attachments are never skipped', async () => {
   await assert.rejects(
     run(job('<p>', { target: { type: 'pdf', attachments: [{ name: 'a', source: 'a' }] } })), /handles "attachments"/)
-  const add = (name) => ({ name, handles: ['conformance'], run: (pdf) => Buffer.concat([pdf, Buffer.from(`%${name}\n`)]) })
-  const pdf = await run(job('<p>', { target }), { finishers: [add('first'), add('second')] })
+  const add = (name) => ({ name, run: (pdf) => Buffer.concat([pdf, Buffer.from(`%${name}\n`)]) })
+  const pdf = await run(job('<p>'), { finishers: [add('first'), add('second')] })
   assert.ok(pdf.toString('latin1').endsWith('%first\n%second\n'))
   await assert.rejects(run(job('<p>'), { finishers: [{ name: 'broken', run: () => 'nope' }] }), /"broken" did not return a PDF/)
 })
@@ -192,6 +190,7 @@ test('rejects invalid jobs', async () => {
   await bad({ page: { margins: '1mm } body { color: red' } }, /Invalid page\.margins/)
   await bad({ target: { type: 'pdf', date: '2026-02-30T00:00:00Z' } }, /target\.date/)
   await bad({ target: { type: 'docx' } }, /target\.type/)
+  await bad({ target: { type: 'pdf', conformance: 'PDF/A-2b' } }, /Unknown field: target\.conformance/)
 })
 
 test('any connection can be supplied, and it is always closed', async () => {

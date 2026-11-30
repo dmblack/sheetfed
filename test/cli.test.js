@@ -47,7 +47,7 @@ test('each kind of failure has its own exit code and leaves no PDF', async () =>
   assert.equal((await run(args(path('missing.json')))).code, 2)
   assert.equal((await run(args(path('bad.json')))).code, 2)
   assert.equal((await run(args(job({ marking: {} })))).code, 2)
-  assert.equal((await run(args(job({ target: { type: 'pdf', conformance: 'PDF/A-2b' } })))).code, 2)
+  assert.equal((await run(args(job({ target: { type: 'pdf', attachments: [{ name: 'a', source: 'a' }] } })))).code, 2)
   assert.equal((await run(args(job(marked)), { STRICT_MARKINGS: '1' })).code, 3)
   assert.equal((await run([...args(job(marked)), '--strict'])).code, 3)
   assert.equal((await run([job(), output, '--browser', '/does/not/exist'])).code, 1)

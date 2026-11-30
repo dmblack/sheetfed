@@ -43,13 +43,10 @@ export async function publish(input, { browser, root, finishers = [], env = proc
   return pdf
 }
 
-// Chromium cannot do these itself. Refuse the job rather than silently leave them out.
-function requireFinishers({ attachments = [], conformance }, finishers) {
-  const needed = [attachments.length && 'attachments', conformance && 'conformance'].filter(Boolean)
-  for (const feature of needed) {
-    if (!finishers.some(({ handles = [] }) => handles.includes(feature))) {
-      throw new JobError(`target.${feature} needs a finisher that handles "${feature}".`)
-    }
+// Chromium cannot add attachments. Refuse the job rather than silently leave them out.
+function requireFinishers({ attachments = [] }, finishers) {
+  if (attachments.length && !finishers.some(({ handles = [] }) => handles.includes('attachments'))) {
+    throw new JobError('target.attachments needs a finisher that handles "attachments".')
   }
 }
 
