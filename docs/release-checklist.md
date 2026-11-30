@@ -5,10 +5,11 @@ Complete every item before tagging a release candidate. An unticked item is unfi
 ## Decide
 
 - [ ] Trademark check for the name Sheetfed
-- [ ] Licence. Without one, others do not have clear permission to reuse the code
+- [x] Licence: MIT
+- [ ] Mission agreed
 - [ ] Version number, such as `0.1.0-rc.1`
 - [ ] Review of every **Implemented** or **Proposed** [decision](decisions/README.md)
-- [ ] Whether PDF/A is included. If not, the release notes must say it is not supported
+- [ ] PDF/A decision, based on the agreed mission, including whether to keep `target.conformance`
 
 ## Build and check
 
@@ -25,5 +26,3 @@ Complete every item before tagging a release candidate. An unticked item is unfi
 - [ ] Signed build provenance can be verified
 - [ ] The downloaded release, not a local build, has been tested on a clean machine
 - [ ] Previous release or rollback plan recorded
-
-If there is a container, also check that it runs as an unprivileged user with Chromium's sandbox on and reviewed seccomp and AppArmor profiles.

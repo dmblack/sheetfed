@@ -56,7 +56,7 @@ async () => ({ send, on, close })
 - `on(method, listener)` passes event parameters to the listener.
 - `close()` ends the browser, rejects unfinished calls and resolves when cleanup is done.
 
-`src/chromium.js` is an optional launcher for a Chromium executable you supply. The CLI uses it for `--browser`. Custom connections could use a container or a browser managed elsewhere, but only this launcher has been tested with a real browser. Use a new, isolated browser for each job, because `close()` may shut it down.
+`src/chromium.js` is an optional launcher for a Chromium executable you supply. The CLI uses it for `--browser`. Custom connections could use a browser managed elsewhere, but only this launcher has been tested with a real browser. Use a new, isolated browser for each job, because `close()` may shut it down.
 
 The core still serves job files, refuses other page requests and limits how long printing takes. The time limit starts after the connection opens. The launcher adds the temporary profile, private pipe, keyring setting and dead proxy, which is a second network block. **A custom connection must provide its own isolation**, including blocking network traffic that bypasses page interception, such as frames.
 
@@ -138,13 +138,13 @@ Finishers are code, so a job file cannot name them. Pass them to the library, or
 - `examples/finishers/attachments.js` exports a function that takes `PDFDocument` from pdf-lib.
 - `examples/finishers/command.js` exports `external`, which wraps any command-line PDF tool.
 
-**PDF/A is not supported yet; only the place to plug it in exists.** In a test, Ghostscript 10.05.1 labelled its output PDF/A but left out the output intent and removed the accessibility tags. A usable finisher needs the right colour profile and should fail unless a validator such as [veraPDF](https://verapdf.org) passes the result. The order matters too: PDF/A-2 allows only PDF/A files as attachments, while PDF/A-3 allows any type. Changes made after validation can invalidate the result.
+**Sheetfed does not produce or check PDF/A.** Whether it should be part of Sheetfed is undecided and depends on the project's mission. `target.conformance` only requires a finisher that says it handles conformance. It does not check the result, and a PDF/A label alone does not prove conformance. See [decision 0008](docs/decisions/0008-finishers-and-pdfa.md).
 
 ## Reproducibility
 
 With `target.date` set, repeat runs on the same machine gave identical bytes. Different Chromium versions or fonts can change the output. Finishers can too, and must handle their own dates and IDs.
 
-Chromium ignored a supplied font in its header and footer, so **markings use a font installed on the host**. Text in the document can also fall back to an installed font if the supplied fonts lack a character. To reduce differences between machines, use the same container image (including Chromium and its fonts), CPU architecture and settings. Matching output between machines has not been tested.
+Chromium ignored a supplied font in its header and footer, so **markings use a font installed on the host**. Text in the document can also fall back to an installed font if the supplied fonts lack a character. To reduce differences between machines, use the same operating system, Chromium build, installed fonts, CPU architecture and settings. Matching output between machines has not been tested.
 
 **No Chromium guarantee of identical output was found**, either between platforms or between versions (checked 2026-12-01):
 
@@ -188,7 +188,7 @@ SHEETFED=dist/sheetfed BROWSER=/usr/bin/chromium-headless-shell node --test test
 - Building twice on the same machine gave identical files. Use the same Node and esbuild versions to repeat a build.
 - Only Linux x64 has been built and tested. Node's regular tests of this feature do not cover Alpine Linux or Intel Macs.
 
-**Check:** GitHub tests the source and binary on both browsers in a Debian container. To run the same checks locally:
+**Check:** GitHub tests the source and binary on both browsers. Docker is used only to give these tests a known Debian system. Sheetfed [does not support running in containers](docs/decisions/0015-no-container-support.md). To run the same checks locally:
 
 ```sh
 docker build -f ci/Dockerfile -t sheetfed-ci .
@@ -199,7 +199,7 @@ docker run --rm --init --network=none --shm-size=1g --cap-drop=ALL \
 
 The two `unconfined` options let Chromium start its own sandbox. They are for testing only; see [decision 0012](docs/decisions/0012-build-release-and-update.md).
 
-**Release (not set up yet):** from one commit, test the source and binary on each supported browser. Publish the binary with its SHA-256 hash, signature, licences (including Node's) and software bill of materials (SBOM). Any container image should fix the binary, browser and font versions, and must keep Chromium's sandbox working.
+**Release (not set up yet):** from one commit, test the source and binary on each supported browser. Publish the binary with its SHA-256 hash, signature, licences (including Node's) and software bill of materials (SBOM).
 
 **Run in production:** use one process and one browser per job, as an unprivileged user, with CPU, memory and overall time limits. Use a private temporary folder that is cleared if a process is killed. Record the job, the PDF's hash, and the tool, browser and font versions. Retry code 1 only when the cause may be temporary; codes 2 and 3 need a change first.
 
@@ -210,6 +210,12 @@ The two `unconfined` options let Chromium start its own sandbox. They are for te
 Headless Chromium can still use the Linux keyring, where it normally keeps the key that encrypts saved data such as cookies. Page loads stalled when publishing over SSH with no display. GNOME Keyring was available over D-Bus, but its `login` keyring was locked, and there was no display for an unlock prompt. Cutting off D-Bus fixed the stall, and so did this flag. Chromium has [a report of a similar hang](https://issues.chromium.org/issues/343125281).
 
 The flag stops Chromium using the keyring and protects its saved data less strongly. The launcher uses a new temporary profile for each job and deletes it when the browser closes. If the publisher itself is killed, that folder can be left behind. Do not use this flag with a normal browser profile.
+
+## Licence
+
+Sheetfed uses the [MIT licence](LICENSE). The binary also contains Node and the components built into it, which have their own licences. The build puts both licence files, `LICENSE` and `LICENSE-node.txt`, beside the binary. Include both when sharing it.
+
+Chromium, fonts, finishers and other supplied tools are not included and have their own licences.
 
 ## Name
 

@@ -11,3 +11,7 @@ cp "$(node -p process.execPath)" dist/node
 strip dist/node
 node --build-sea sea.json
 rm dist/node
+
+# The binary contains Node, so both licences must be shipped with it.
+cp LICENSE dist/LICENSE
+cp "$(dirname "$(dirname "$(node -p process.execPath)")")/LICENSE" dist/LICENSE-node.txt

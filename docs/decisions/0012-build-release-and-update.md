@@ -14,5 +14,5 @@
 ## Consequences
 
 - The checks install Debian's current Chromium, so security updates are tested automatically, but two runs may use different versions. Each run logs the versions it used. A release must fix and record them.
-- Docker's default seccomp filter and AppArmor profile each stopped Chromium's sandbox from starting. Both had to be turned off in local tests (Docker 26.1.5 on Debian 13). The test container turns off both, but has no network or Linux capabilities, uses `no-new-privileges` and runs as an unprivileged user. The temporary GitHub runner also turns off an Ubuntu restriction. **Do not copy these settings to production.** A production container needs reviewed seccomp and AppArmor profiles that allow only what Chromium's sandbox needs.
+- Docker's default seccomp filter and AppArmor profile each stopped Chromium's sandbox from starting. Both had to be turned off in local tests (Docker 26.1.5 on Debian 13). The test container turns off both, but has no network or Linux capabilities, uses `no-new-privileges` and runs as an unprivileged user. The temporary GitHub runner also turns off an Ubuntu restriction. **Do not copy these settings to production.** Sheetfed does not support containers; see [0015](0015-no-container-support.md).
 - There is no release workflow yet. See the [release checklist](../release-checklist.md).
