@@ -1,5 +1,5 @@
 {
-  "name": "publisher-working-title",
+  "name": "sheetfed",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -8,7 +8,7 @@
     "./chromium": "./src/chromium.js"
   },
   "bin": {
-    "publish": "src/cli.js"
+    "sheetfed": "src/cli.js"
   },
   "engines": {
     "node": ">=22"

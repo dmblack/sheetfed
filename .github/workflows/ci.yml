@@ -21,7 +21,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Build the test image
-        run: docker build --pull -f ci/Dockerfile -t publisher-ci .
+        run: docker build --pull -f ci/Dockerfile -t sheetfed-ci .
       # Chromium's sandbox needs user namespaces, which Docker's default seccomp filter and
       # AppArmor profile both block. These settings are only for this temporary
       # machine and test container. Do not copy them to production. See decision 0012.
@@ -32,4 +32,4 @@ jobs:
           docker run --rm --init --network=none --shm-size=1g
           --cap-drop=ALL --security-opt=no-new-privileges
           --security-opt=seccomp=unconfined --security-opt=apparmor=unconfined
-          publisher-ci
+          sheetfed-ci

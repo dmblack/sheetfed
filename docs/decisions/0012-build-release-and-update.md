@@ -1,11 +1,11 @@
 # 0012: Build, release and update through GitHub
 
-- **Status:** Accepted (GitHub and development branch); Implemented (checks defined); Proposed (releases)
+- **Status:** Accepted (public GitHub repository and development branch); Implemented (checks defined); Proposed (releases)
 - **Date:** 2026-12-01
 
 ## Decision
 
-- Host the project on GitHub and do the work on `development`. **Proposed:** `main` holds released code, and changes reach it through reviewed pull requests.
+- Host the project in a public GitHub repository and do the work on `development`. **Proposed:** `main` holds released code, and changes reach it through reviewed pull requests.
 - Checks run on pushes to `main` and `development`, and on pull requests. They test the source and binary on both browsers, in a Debian container, as an unprivileged user with Chromium's sandbox on.
 - GitHub actions are fixed to a full commit, and checks can only read the repository.
 - **Proposed:** releases use version tags and include the binary, SHA-256 hash, licences, software bill of materials (SBOM) and signed build provenance.

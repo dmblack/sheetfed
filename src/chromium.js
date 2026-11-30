@@ -18,7 +18,7 @@ const ARGS = [
 
 /** Optional launcher: returns a function that starts Chromium and connects over a private pipe, not a port. */
 export const chromium = (executable) => async () => {
-  const profile = await mkdtemp(join(tmpdir(), 'publish-'))
+  const profile = await mkdtemp(join(tmpdir(), 'sheetfed-'))
   const child = spawn(executable, [...ARGS, `--user-data-dir=${profile}`], {
     stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe']
   })

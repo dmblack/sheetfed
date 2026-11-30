@@ -10,6 +10,6 @@ for browser in /usr/bin/chromium /usr/bin/chromium-headless-shell; do
   echo "== source with $browser"
   BROWSER="$browser" node --test --test-timeout=30000
   echo "== binary with $browser"
-  PUBLISH=dist/publish BROWSER="$browser" node --test --test-timeout=30000 test/cli.test.js
+  SHEETFED=dist/sheetfed BROWSER="$browser" node --test --test-timeout=30000 test/cli.test.js
 done
-sha256sum dist/publish
+sha256sum dist/sheetfed

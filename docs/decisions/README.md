@@ -21,4 +21,5 @@ Do not rewrite the decision in an accepted record. Add a new record that replace
 | [0009](0009-reproducibility.md) | Promise reproducible output only for a tested setup | Proposed |
 | [0010](0010-node-and-single-binary.md) | Write in plain JavaScript and release a Node binary | Implemented |
 | [0011](0011-starting-and-stopping.md) | Define clear results, errors and stop behaviour | Implemented |
-| [0012](0012-build-release-and-update.md) | Build, release and update through GitHub | Accepted (GitHub and development branch); Implemented (checks defined); Proposed (releases) |
+| [0012](0012-build-release-and-update.md) | Build, release and update through GitHub | Accepted (public GitHub repository and development branch); Implemented (checks defined); Proposed (releases) |
+| [0013](0013-name.md) | Name the project Sheetfed | Accepted |

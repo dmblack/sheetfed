@@ -8,7 +8,7 @@ import manifest from '../package.json' with { type: 'json' }
 import { chromium } from './chromium.js'
 import { JobError, MarkingError, publish } from './publish.js'
 
-const HELP = `Usage: publish <job.json> <output.pdf> --browser <path> [options]
+const HELP = `Usage: sheetfed <job.json> <output.pdf> --browser <path> [options]
 
 Use - as the output to write the PDF to standard output. Messages go to standard error.
 

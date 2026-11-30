@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds dist/publish for this Linux machine. Needs strip, from binutils.
+# Builds dist/sheetfed for this Linux machine. Needs strip, from binutils.
 set -eu
 
 rm -rf dist

@@ -1,4 +1,4 @@
-# Publisher (working title)
+# Sheetfed
 
 Publishes an HTML document to PDF with headless Chromium™.
 
@@ -175,10 +175,10 @@ Of the 13 in `publish.test.js`, four do not need a real browser. Three check job
 
 **Develop:** run directly from source; there is no build step. Run `npm test` with each supported browser.
 
-**Build:** `npm ci && npm run build` creates `dist/publish`. This uses Node's [single executable](https://nodejs.org/api/single-executable-applications.html) feature, which Node 26 marks as "active development". esbuild is a build tool only and is not a runtime npm dependency. To test the binary:
+**Build:** `npm ci && npm run build` creates `dist/sheetfed`. This uses Node's [single executable](https://nodejs.org/api/single-executable-applications.html) feature, which Node 26 marks as "active development". esbuild is a build tool only and is not a runtime npm dependency. To test the binary:
 
 ```sh
-PUBLISH=dist/publish BROWSER=/usr/bin/chromium-headless-shell node --test test/cli.test.js
+SHEETFED=dist/sheetfed BROWSER=/usr/bin/chromium-headless-shell node --test test/cli.test.js
 ```
 
 - The Linux x64 binary is 117 MB, or about 41 MB with gzip. Almost all of it is Node; our code is about 0.02 MB. The build strips Node first, using `strip` from binutils. Do not strip the finished binary: that made it crash.
@@ -191,10 +191,10 @@ PUBLISH=dist/publish BROWSER=/usr/bin/chromium-headless-shell node --test test/c
 **Check:** GitHub tests the source and binary on both browsers in a Debian container. To run the same checks locally:
 
 ```sh
-docker build -f ci/Dockerfile -t publisher-ci .
+docker build -f ci/Dockerfile -t sheetfed-ci .
 docker run --rm --init --network=none --shm-size=1g --cap-drop=ALL \
   --security-opt=no-new-privileges --security-opt=seccomp=unconfined \
-  --security-opt=apparmor=unconfined publisher-ci
+  --security-opt=apparmor=unconfined sheetfed-ci
 ```
 
 The two `unconfined` options let Chromium start its own sandbox. They are for testing only; see [decision 0012](docs/decisions/0012-build-release-and-update.md).
@@ -213,4 +213,6 @@ The flag stops Chromium using the keyring and protects its saved data less stron
 
 ## Name
 
-This is still a working title. Google [lists Chromium™ as a trademark](https://about.google/brand-resource-center/trademark-list/), and its [guidelines](https://partnermarketinghub.withgoogle.com/brands/google/trademarks-and-terms/trademark-guidelines-for-proper-usage/) say not to use its marks in product names. Use "Chromium" only to describe the engine, without suggesting that Google endorses the project.
+Sheetfed is named after a sheet-fed printing press, which prints only the sheets it is given. No trademark check has been done yet. See [decision 0013](docs/decisions/0013-name.md).
+
+Chromium™ is a [Google trademark](https://about.google/brand-resource-center/trademark-list/). This project is not affiliated with or endorsed by Google.

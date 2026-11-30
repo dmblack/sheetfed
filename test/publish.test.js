@@ -14,7 +14,7 @@ const browser = chromium(process.env.BROWSER)
 let root
 before(() => {
   assert.ok(process.env.BROWSER, 'Set BROWSER to a Chromium executable.')
-  root = mkdtempSync(join(tmpdir(), 'publish-test-'))
+  root = mkdtempSync(join(tmpdir(), 'sheetfed-test-'))
 })
 after(() => root && rmSync(root, { recursive: true, force: true }))
 
@@ -215,7 +215,7 @@ test('any connection can be supplied, and it is always closed', async () => {
 })
 
 test('times out, reports a bad browser and cleans up', async () => {
-  const profiles = () => readdirSync(tmpdir()).filter((name) => /^publish-(?!test-)/.test(name)).length
+  const profiles = () => readdirSync(tmpdir()).filter((name) => /^sheetfed-(?!test-)/.test(name)).length
   const start = profiles()
   writeFileSync(join(root, 'hang.js'), 'window.publishReady = new Promise(() => {})')
   await assert.rejects(run(job('<p>', { scripts: ['hang.js'] }), { timeout: 4000 }), /timed out/)

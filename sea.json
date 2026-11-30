@@ -1,7 +1,7 @@
 {
   "main": "dist/cli.mjs",
   "mainFormat": "module",
-  "output": "dist/publish",
+  "output": "dist/sheetfed",
   "disableExperimentalSEAWarning": true,
   "execArgvExtension": "none",
   "executable": "dist/node"

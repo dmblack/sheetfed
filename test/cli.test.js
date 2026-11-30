@@ -1,4 +1,4 @@
-// Tests the real command. Set PUBLISH to a compiled binary to test that instead of the source.
+// Tests the real command. Set SHEETFED to a compiled binary to test that instead of the source.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -7,8 +7,8 @@ import { join, resolve } from 'node:path'
 import { after, before, test } from 'node:test'
 
 const browser = process.env.BROWSER
-const [command, ...prefix] = process.env.PUBLISH
-  ? [resolve(process.env.PUBLISH)] : [process.execPath, resolve(import.meta.dirname, '../src/cli.js')]
+const [command, ...prefix] = process.env.SHEETFED
+  ? [resolve(process.env.SHEETFED)] : [process.execPath, resolve(import.meta.dirname, '../src/cli.js')]
 let root
 let temp
 before(() => {
@@ -102,7 +102,7 @@ for (const [signal, expected] of [['SIGINT', 130], ['SIGTERM', 143]]) {
     writeFileSync(path('hang.js'), 'window.publishReady = new Promise(() => {})')
     const output = path(`${signal}.pdf`)
     const { child, done } = start([job({ scripts: ['hang.js'] }), output, '--browser', browser])
-    const profiles = () => readdirSync(temp).filter((name) => name.startsWith('publish-'))
+    const profiles = () => readdirSync(temp).filter((name) => name.startsWith('sheetfed-'))
     while (!profiles().length && child.exitCode === null) await new Promise((next) => setTimeout(next, 20))
     await new Promise((next) => setTimeout(next, 1000))
     assert.equal(profiles().length, 1)
