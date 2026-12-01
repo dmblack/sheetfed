@@ -4,7 +4,7 @@ Complete every item before tagging a release candidate. An unticked item is unfi
 
 ## Decide
 
-- [ ] Trademark check for the name Sheetfed
+- [x] Name: Sheetfed. The owner chose not to do a trademark check
 - [x] Licence: MIT
 - [x] [Mission](mission.md) agreed
 - [x] Version format: dates, such as `2026.12.01-rc1`

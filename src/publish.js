@@ -1,9 +1,14 @@
 import { extname } from 'node:path'
-import { findLostContent } from './guard.js'
+import { findMissingCharacters } from './characters.js'
+import { changesPageCounter, findUnsupported } from './features.js'
+import { findLostContent, readPageKinds } from './guard.js'
 import { JobError, reader, validate } from './job.js'
 import { environmentPolicy } from './markings/environment-policy.js'
 import { createMarkings } from './markings/markings.js'
+import { readPdf } from './pdf.js'
 import { applyPolicies, PolicyError } from './policy.js'
+import { addReferences } from './references.js'
+import { untilStopped } from './stop.js'
 
 export { createMarkings, environmentPolicy, JobError, PolicyError }
 
@@ -29,22 +34,33 @@ const url = (path) => `${ORIGIN}/${path.split('/').map(encodeURIComponent).join(
  *            { page name: { box name: { CSS property: value } } }. The name '' is for all other pages.
  * policies   Functions that can refuse the job. Replaces the default, the optional environment policy.
  * finishers  [{ name, handles, run(pdf, job, read, signal) }], run in order on the printed PDF.
+ * timeout    Time limit for the whole job, including policies and finishers, in milliseconds.
  * signal     Optional AbortSignal that stops the job and still closes the browser.
  */
-export async function publish(input, { browser, root, files, markings = createMarkings(), policies = [environmentPolicy()], finishers = [], timeout = 120_000, signal }) {
+export async function publish(input, { timeout = 120_000, signal, ...options }) {
+  if (!(Number.isFinite(timeout) && timeout > 0)) throw new Error('timeout must be a number of milliseconds above 0.')
+  const limit = new AbortController()
+  const timer = setTimeout(() => limit.abort(new Error(`Publishing timed out after ${timeout / 1000} seconds.`)), timeout)
+  try {
+    return await publishJob(input, options, signal ? AbortSignal.any([signal, limit.signal]) : limit.signal)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function publishJob(input, { browser, root, files, markings = createMarkings(), policies = [environmentPolicy()], finishers = [] }, signal) {
   if (typeof browser !== 'function' || !root) throw new Error('A browser function and a root folder are required.')
   const job = structuredClone(input)
   validate(job)
-  await applyPolicies(policies, job)
+  await untilStopped(signal, () => applyPolicies(policies, job))
   const marks = composeMarkings(markings, job)
   requireFinishers(job.target, finishers)
   const read = await reader(root, files)
 
-  let pdf = await print(job, { browser, read, marks, timeout, signal })
+  let pdf = await print(job, { browser, read, marks, signal })
   if (job.target.date) pdf = setDates(pdf, job.target.date)
   for (const { name, run } of finishers) {
-    pdf = Buffer.from(await run(pdf, structuredClone(job), read, signal))
-    signal?.throwIfAborted()
+    pdf = Buffer.from(await untilStopped(signal, () => run(pdf, structuredClone(job), read, signal)))
     if (!pdf.subarray(0, 5).equals(Buffer.from('%PDF-'))) throw new Error(`Finisher "${name}" did not return a PDF.`)
   }
   return pdf
@@ -85,24 +101,24 @@ function requireFinishers({ attachments = [] }, finishers) {
   }
 }
 
-// The time limit is here so that it applies to any supplied browser, once it has connected.
-async function print(job, { browser, read, marks, timeout, signal }) {
-  signal?.throwIfAborted()
-  const connection = await browser()
-  let timer
-  let abort
-  const stopped = new Promise((_, reject) => {
-    abort = () => reject(signal.reason)
-    signal?.addEventListener('abort', abort)
-    timer = setTimeout(() => reject(new Error(`Publishing timed out after ${timeout} ms.`)), timeout)
-  })
+async function print(job, { browser, read, marks, signal }) {
+  signal.throwIfAborted()
+  const connecting = (async () => browser())()
+  let connection
   try {
-    signal?.throwIfAborted() // It may have been stopped while the browser was connecting.
-    return await Promise.race([render(job, connection, read, marks), stopped])
+    connection = await untilStopped(signal, () => connecting)
+  } catch (error) {
+    // If it connects after the job has stopped, it still has to be closed.
+    connecting.then((late) => late.close()).catch(() => {})
+    throw error
+  }
+  try {
+    // Closing the browser stops the work, so there is no need to wait for it first.
+    return await untilStopped(signal, () => render(job, connection, read, marks), 0)
   } finally {
+    let timer
+    await Promise.race([connection.close(), new Promise((resolve) => { timer = setTimeout(resolve, 10_000) })])
     clearTimeout(timer)
-    signal?.removeEventListener('abort', abort)
-    await connection.close()
   }
 }
 
@@ -143,8 +159,15 @@ async function render(job, { send, on }, read, marks) {
     if (problems.length) throw new Error(`Could not load:\n  ${problems.join('\n  ')}`)
   }
 
+  const sheets = []
+  on('CSS.styleSheetAdded', ({ header }) => sheets.push(header.styleSheetId))
+
   await page('Page.enable')
   await page('Fetch.enable', { patterns: [{ urlPattern: '*' }] })
+  // WebRTC bypasses request interception. Remove it from every frame, whichever browser is used.
+  await page('Page.addScriptToEvaluateOnNewDocument', {
+    source: 'for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"]) delete globalThis[name]'
+  })
   const loaded = new Promise((resolve) => on('Page.loadEventFired', resolve))
   const { errorText } = await page('Page.navigate', { url: url(job.document) })
   check()
@@ -155,8 +178,7 @@ async function render(job, { send, on }, read, marks) {
   await evaluate(`(${prepare})(${JSON.stringify({
     fonts: fonts.map((font) => ({ ...font, source: url(font.source) })),
     styles: styles.map(url),
-    style,
-    pageCss: pageCss(job.page)
+    style
   })})`)
   for (const path of scripts) await evaluate(`${await read(path)}\n;undefined`)
   await evaluate('Promise.resolve(window.publishReady).then(() => document.fonts.ready).then(() => undefined)')
@@ -164,29 +186,60 @@ async function render(job, { send, on }, read, marks) {
 
   // Stop the document's scripts first, so that nothing can change between the check and printing.
   await page('Emulation.setScriptExecutionDisabled', { value: true })
+  // Check the original CSS, because Chromium discards print features that it does not support.
+  await page('DOM.enable')
+  await page('CSS.enable')
+  const css = []
+  for (const styleSheetId of new Set(sheets)) css.push((await page('CSS.getStyleSheetText', { styleSheetId })).text)
+  await page('CSS.disable')
+  const inline = await evaluate('[...document.querySelectorAll("[style]")].map((element) => element.getAttribute("style"))')
+  css.push(...(Array.isArray(inline) ? inline : []))
+  refuseAll('The document uses print features that Chromium does not support', findUnsupported(css))
+
+  refuseAll('The job and document use conflicting page settings',
+    await evaluate(`(${applyPageSettings})(${JSON.stringify({ css: pageCss(job.page), ...job.page })})`) ?? [])
   if (marks) {
     await evaluate(`{ const sheet = document.createElement('style'); sheet.id = 'sheetfed-markings'
       sheet.textContent = ${JSON.stringify(markingCss(marks))}; document.head.append(sheet) }`)
   }
-  const lost = await findLostContent(page, evaluate, marks)
-  check()
-  if (lost.length) {
-    const more = lost.length > 10 ? `\n  and ${lost.length - 10} more` : ''
-    throw new JobError(`Some content could be lost or hard to read:\n  ${lost.slice(0, 10).join('\n  ')}${more}`)
-  }
-
-  const { data } = await page('Page.printToPDF', {
-    printBackground: true,
-    preferCSSPageSize: true,
-    generateTaggedPDF: true,
-    generateDocumentOutline: true
+  const pdf = await addReferences({
+    evaluate,
+    print: async () => {
+      const { data } = await page('Page.printToPDF', {
+        printBackground: true,
+        preferCSSPageSize: true,
+        generateTaggedPDF: true,
+        generateDocumentOutline: true
+      })
+      check()
+      return Buffer.from(data, 'base64')
+    },
+    checkPage: async () => {
+      const lost = await findLostContent(page, evaluate, marks)
+      check()
+      refuseAll('Some content could be lost or hard to read', lost)
+    },
+    readKinds: () => readPageKinds(page, evaluate),
+    setWidth: async (width) => {
+      if (width === null) await page('Emulation.clearDeviceMetricsOverride')
+      else await page('Emulation.setDeviceMetricsOverride', { width, height: 1000, deviceScaleFactor: 1, mobile: false })
+      await page('Emulation.setEmulatedMedia', { media: width === null ? '' : 'print' })
+    },
+    changesPageCounter: changesPageCounter(css)
   })
-  check()
-  return Buffer.from(data, 'base64')
+  const missing = await findMissingCharacters(readPdf(pdf), evaluate)
+  if (missing) throw new JobError(missing)
+  return pdf
 }
 
-// Runs inside the page. Order: document CSS, supplied stylesheets, then the job's page settings.
-async function prepare({ fonts, styles, style, pageCss }) {
+function refuseAll(title, problems) {
+  if (!problems.length) return
+  const more = problems.length > 10 ? `\n  and ${problems.length - 10} more` : ''
+  throw new JobError(`${title}:\n  ${problems.slice(0, 10).join('\n  ')}${more}`)
+}
+
+// Runs inside the page. Order: document CSS, then supplied stylesheets.
+async function prepare({ fonts, styles, style }) {
   for (const { family, source, weight = 'normal', style = 'normal' } of fonts) {
     const face = new FontFace(family, `url("${source}")`, { weight, style })
     document.fonts.add(await face.load())
@@ -203,9 +256,36 @@ async function prepare({ fonts, styles, style, pageCss }) {
       document.head.append(link)
     })
   }
+}
+
+// Runs inside the page. The job's settings replace the document's general page settings, but not those for
+// :first or named pages. Chromium lets a later stylesheet override both, so the job's settings go first and
+// the document's general settings are removed.
+function applyPageSettings({ css, size, orientation, margins, border, padding, numbers }) {
+  const problems = []
+  const sides = ['top', 'right', 'bottom', 'left']
+  const replaced = [
+    ...(size || orientation ? ['size'] : []),
+    ...(margins ? ['margin', ...sides.map((side) => `margin-${side}`)] : []),
+    ...(padding ? ['padding', ...sides.map((side) => `padding-${side}`)] : []),
+    ...(border ? ['border', ...sides.flatMap((side) => ['width', 'style', 'color'].map((part) => `border-${side}-${part}`))] : [])
+  ]
+  const update = (rules) => {
+    for (const rule of rules) {
+      if (rule instanceof CSSPageRule) {
+        if (numbers && [...rule.cssRules].some(({ name }) => name === 'bottom-right')) {
+          problems.push('page.numbers uses @bottom-right, but the document also uses it')
+        }
+        if (!rule.selectorText.trim()) replaced.forEach((property) => rule.style.removeProperty(property))
+      } else if (rule instanceof CSSImportRule) rule.styleSheet && update(rule.styleSheet.cssRules)
+      else if (rule.cssRules && !(rule instanceof CSSStyleRule)) update(rule.cssRules)
+    }
+  }
+  for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets]) update(sheet.cssRules)
   const sheet = document.createElement('style')
-  sheet.textContent = pageCss
-  document.head.append(sheet)
+  sheet.textContent = css
+  document.head.prepend(sheet)
+  return [...new Set(problems)]
 }
 
 function pageCss({ size, orientation, margins, border, padding, numbers } = {}) {

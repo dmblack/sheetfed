@@ -19,6 +19,7 @@ Use - as the output to write the PDF to standard output. Messages go to standard
   --markings <module>   Replace the markings with a function, or restyle them with { style, maxLength }
   --policy <module>     Add a policy that can refuse the job. Repeat to add more.
   --finish <module>     Add a finisher. Repeat to add more; they run in order.
+  --timeout <seconds>   Time limit for the whole job (default 120)
   --strict              Only allow markings listed in CLASSIFICATION and DLM
   --help, --version
 
@@ -49,6 +50,7 @@ function readArguments() {
         markings: { type: 'string' },
         policy: { type: 'string', multiple: true, default: [] },
         strict: { type: 'boolean' },
+        timeout: { type: 'string', default: '120' },
         help: { type: 'boolean' },
         version: { type: 'boolean' }
       }
@@ -127,6 +129,9 @@ async function main() {
   if (values.version) return console.log(VERSION)
   if (positionals.length !== 2 || !values.browser) throw new UsageError(HELP)
 
+  const seconds = Number(values.timeout)
+  if (!(seconds > 0 && seconds <= 86_400)) throw new UsageError('--timeout must be from just above 0 to 86400 seconds.')
+
   const [jobFile, output] = positionals
   const pdf = await publish(await readJob(jobFile), {
     browser: chromium(values.browser),
@@ -136,6 +141,7 @@ async function main() {
     // Added policies cannot replace the environment policy here.
     policies: [environmentPolicy({ strict: values.strict }), ...values.policy.map(loadPolicy)],
     finishers: values.finish.map(loadFinisher),
+    timeout: seconds * 1000,
     signal: stop.signal
   })
   await save(output, pdf)
@@ -147,4 +153,7 @@ main().catch((error) => {
   else if (error instanceof UsageError || error instanceof JobError) process.exitCode = 2
   else if (error instanceof PolicyError) process.exitCode = 3
   else process.exitCode = 1
+}).finally(() => {
+  // A policy or finisher could still be running or waiting, so do not rely on Node to exit by itself.
+  process.stdout.write('', () => process.exit())
 })

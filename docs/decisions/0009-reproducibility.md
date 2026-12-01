@@ -1,6 +1,6 @@
 # 0009: Support reproducible output without guaranteeing it
 
-- **Status:** Accepted
+- **Status:** Accepted. The part about not checking PDFs has been replaced by [0020](0020-page-numbers-and-footnotes.md) and [0021](0021-missing-characters-and-unsupported-features.md)
 - **Date:** 2026-12-01
 
 ## Context

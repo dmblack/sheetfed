@@ -45,7 +45,7 @@ const pdf = await publish(job, {
 
 For file output, the command writes a temporary file beside the target and then renames it, so a failed write leaves any existing PDF unchanged. This does not guarantee the file survives a power failure. Standard output cannot be undone, so check the exit code before using it.
 
-The first SIGINT or SIGTERM closes Chromium and deletes its temporary profile. A second one exits immediately and can leave files behind, as can SIGKILL. Finishers receive `signal` and must stop their own work. The time limit covers page loading and printing, but not finishers.
+The first SIGINT or SIGTERM closes Chromium and deletes its temporary profile. A second one exits immediately and can leave files behind, as can SIGKILL. Finishers receive `signal` and must stop their own work. One time limit covers the whole job, including policies and finishers. The default is 120 seconds. To change it, use `--timeout` (in seconds), or `timeout` in the library (in milliseconds). It cannot stop JavaScript that never pauses.
 
 ## Browser
 
@@ -61,7 +61,7 @@ async () => ({ send, on, close })
 
 `src/chromium.js` is an optional launcher for a Chromium executable you supply. The CLI uses it for `--browser`. Custom connections could use a browser managed elsewhere, but only this launcher has been tested with a real browser. Use a new, isolated browser for each job, because `close()` may shut it down.
 
-The core still serves job files, refuses other page requests and limits how long printing takes. The time limit starts after the connection opens. The launcher adds the temporary profile, private pipe, keyring setting and dead proxy, which is a second network block. **A custom connection must provide its own isolation**, including blocking network traffic that bypasses page interception, such as frames.
+The core still serves job files, refuses other page requests and limits how long printing takes. The time limit includes connecting to the browser. The launcher adds the temporary profile, private pipe, keyring setting and dead proxy, which is a second network block. **A custom connection must provide its own isolation**, including blocking network traffic that bypasses page interception, such as frames.
 
 ## Job
 
@@ -91,7 +91,7 @@ Only `document` and `target.type` are required. Unknown fields are errors, so a 
 | `target.date` | Replaces Chromium's PDF dates so that output can be reproduced. If omitted, the current time is used. |
 | `target.attachments` | Files to embed: `name`, `source`, and optional `mediaType` and `description`. Needs a finisher. |
 
-Files must be in the job folder or supplied by name. For example, `--file house.css=/srv/shared/house.css` supplies the file that the job calls `house.css`. In the library, use `files`. Supply every file that a shared stylesheet loads, too. Supplied files are used before files with the same name in the job folder. Symbolic links in the job folder cannot point outside it. Missing files and blocked page requests stop publishing. The tests confirm that fetches, frames, workers and WebSockets cannot reach a local server. This is **not a sandbox for untrusted documents or scripts**; other network routes, such as WebRTC, have not been tested. Chromium's own sandbox stays on.
+Files must be in the job folder or supplied by name. For example, `--file house.css=/srv/shared/house.css` supplies the file that the job calls `house.css`. In the library, use `files`. Supply every file that a shared stylesheet loads, too. Supplied files are used before files with the same name in the job folder. Symbolic links in the job folder cannot point outside it. Missing files and blocked page requests stop publishing. Sheetfed never needs a network connection. The tests check that fetches, frames, workers, WebSockets and WebRTC cannot reach a local server. This is **not a sandbox for untrusted documents or scripts**, and other network routes could exist, so also block network access outside the browser in production. Chromium's own sandbox stays on.
 
 ## Policies and markings
 
@@ -169,15 +169,53 @@ To fix wide content, let it wrap (for example, with `overflow-wrap: anywhere` or
 
 This is a guard rail, **not a guarantee**. See [decision 0019](docs/decisions/0019-content-check.md) for its limits.
 
+## Contents page numbers
+
+Add `data-sheetfed-page` to a link. Its text becomes the page number of the section it links to:
+
+```html
+<p><a href="#intro">Introduction</a> <a href="#intro" data-sheetfed-page></a></p>
+<h1 id="intro">Introduction</h1>
+```
+
+The target must be a block with text or an image, such as a heading. The number is the page's position in the PDF, so these links cannot be used with CSS that changes the page counter.
+
+## Footnotes
+
+Put the note where its number should appear. It can include formatting and links:
+
+```html
+<p>Some text.<span data-sheetfed-footnote>See <em>the guide</em>.</span></p>
+```
+
+Sheetfed numbers the notes and prints each one at the bottom of the same page as its number. To style them, use `.sheetfed-notes` (the group), `.sheetfed-note` (each note) and `.sheetfed-note-ref` (the numbers).
+
+Every page leaves enough space for the largest group of notes. A note cannot continue on the next page. With the notes hidden, Sheetfed checks their space in the PDF and refuses the job if it contains any text or images. For example, contain floats in a block with `display: flow-root`, and make sure tall pictures fit above the notes. `<body>` cannot have top padding, or a top or bottom border.
+
+Page numbers and footnotes can change where content is printed, so Sheetfed prints until nothing moves, then checks the final PDF. This makes these jobs slower. See [decision 0020](docs/decisions/0020-page-numbers-and-footnotes.md) for all the limits.
+
+## Missing characters and unsupported features
+
+If no font has a character, Sheetfed refuses the job and explains why:
+
+```text
+Some characters are not in any available font, so they would not be readable (page 1):
+  U+13000 "𓀀" in <p> "Symbol 𓀀 here" (font-family: serif)
+```
+
+To fix this, supply a font that has the character.
+
+Sheetfed also refuses print features that Chromium does not support, such as `target-counter()`, `string-set` and `float: footnote`, and suggests what to use instead. It does not remove them, because that could lose content. See [decision 0021](docs/decisions/0021-missing-characters-and-unsupported-features.md).
+
 ## Page layout
 
 Use Chromium's CSS `@page` support for margins, headers, footers and page numbers. It has supported content in page margins, such as `@bottom-right`, since [version 131](https://developer.chrome.com/blog/print-margins). Do not use `position: fixed` for page headers, because it can cover content.
 
-Chromium does not support some print features, including **page numbers in a table of contents, section titles in page headers and footnotes**. It ignores their CSS without an error. See [decision 0005](docs/decisions/0005-pagination.md) for the features tested.
+Choose the page size in the job, using a standard CSS name such as `A4` or `Letter`, or dimensions such as `210mm 297mm`. Job page settings replace the document's general `@page` settings. They do not replace its settings for `:first`, `:left`, `:right` or named pages, so landscape sections still work. `page.numbers` cannot be used if the document already uses `@bottom-right`.
+
+**In Chromium, page rules in a later stylesheet win, even if they are less specific.** Put rules such as `@page :first` in the same stylesheet as your general `@page` rule, or in a later one. Page rules in `@layer` are refused. See [decision 0005](docs/decisions/0005-pagination.md).
 
 Scripts can change the layout before printing. They cannot remove the real page margins if the job has markings.
-
-Choose the page size in the job, using a standard CSS name such as `A4` or `Letter`, or dimensions such as `210mm 297mm`.
 
 ## Finishers
 

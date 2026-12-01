@@ -28,6 +28,17 @@ export async function findLostContent(page, evaluate, markings) {
   return [...problems]
 }
 
+/** Returns the size and margins of every kind of page, in CSS pixels. */
+export async function readPageKinds(page, evaluate) {
+  await page('Emulation.setEmulatedMedia', { media: 'print' })
+  try {
+    const { kinds, rtl } = await evaluate(`(${readPages})(null)`)
+    return { kinds, rtl }
+  } finally {
+    await page('Emulation.setEmulatedMedia', { media: '' })
+  }
+}
+
 // Runs in the page. Measures the margin boxes, and returns the content size, in CSS pixels, of each
 // kind of page the document uses.
 function readPages(markings) {
@@ -47,19 +58,29 @@ function readPages(markings) {
     return value.endsWith('%') ? (parseFloat(value) / 100) * whole : probe.getBoundingClientRect().width
   }
 
+  // Chromium does not apply page rules in layers in the order that CSS defines.
+  const LAYERS = '@page rules inside @layer are not supported. Move them outside it'
   const rules = []
-  const collect = (list, owner) => {
+  const collect = (list, owner, sheet) => {
     for (const rule of list) {
       if (rule instanceof CSSPageRule) {
         const [name, ...pseudos] = rule.selectorText.trim().split(':')
-        rules.push({ name, pseudos, rule, isMarking: owner?.id === 'sheetfed-markings', order: rules.length })
-      } else if (rule instanceof CSSImportRule) rule.styleSheet && collect(rule.styleSheet.cssRules, owner)
-      else if (rule instanceof CSSMediaRule) matchMedia(rule.conditionText).matches && collect(rule.cssRules, owner)
-      else if (rule.cssRules && !(rule instanceof CSSStyleRule)) collect(rule.cssRules, owner)
+        rules.push({ name, pseudos, rule, isMarking: owner?.id === 'sheetfed-markings', sheet, order: rules.length })
+      } else if (rule instanceof CSSImportRule) {
+        if (!rule.styleSheet) continue
+        const before = rules.length
+        collect(rule.styleSheet.cssRules, owner, sheet)
+        if (rule.layerName !== null && rules.length > before) problems.add(LAYERS)
+      } else if (rule instanceof CSSMediaRule) matchMedia(rule.conditionText).matches && collect(rule.cssRules, owner, sheet)
+      else if (rule.cssRules && !(rule instanceof CSSStyleRule)) {
+        const before = rules.length
+        collect(rule.cssRules, owner, sheet)
+        if (rule instanceof CSSLayerBlockRule && rules.length > before) problems.add(LAYERS)
+      }
     }
   }
-  for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets]) {
-    if (!sheet.disabled && matchMedia(sheet.media.mediaText || 'all').matches) collect(sheet.cssRules, sheet.ownerNode)
+  for (const [index, sheet] of [...document.styleSheets, ...document.adoptedStyleSheets].entries()) {
+    if (!sheet.disabled && matchMedia(sheet.media.mediaText || 'all').matches) collect(sheet.cssRules, sheet.ownerNode, index)
   }
 
   if (markings) {
@@ -99,7 +120,7 @@ function readPages(markings) {
     }
   }
 
-  // More specific selectors win, then later rules, but !important declarations always come first.
+  // Later styles in the list win, but !important declarations always come first.
   function cascade(styles) {
     const result = new Map()
     for (const style of styles) {
@@ -113,10 +134,16 @@ function readPages(markings) {
     return (property, initial) => (property === undefined ? result : result.get(property)?.value || initial)
   }
 
+  // This is the order that Chromium uses. Later stylesheets win, even if their page rules are less
+  // specific. In one stylesheet, a page name outranks :first and :blank, which outrank :left and :right.
+  const specificity = ({ name, pseudos }) => (name ? 100 : 0)
+    + pseudos.reduce((total, pseudo) => total + (['first', 'blank'].includes(pseudo) ? 10 : 1), 0)
+
+  const kinds = []
   function readPage(name, context) {
     const matching = rules
       .filter((item) => ['', name].includes(item.name) && item.pseudos.every((pseudo) => context.includes(pseudo)))
-      .sort((a, b) => (a.name ? 1e3 : 0) + a.pseudos.length - ((b.name ? 1e3 : 0) + b.pseudos.length) || a.order - b.order)
+      .sort((a, b) => a.sheet - b.sheet || specificity(a) - specificity(b) || a.order - b.order)
     const read = cascade(matching.map(({ rule }) => rule.style))
     const words = read('size', 'auto').toLowerCase().split(/\s+/)
     const named = words.find((item) => SIZES[item])
@@ -138,7 +165,12 @@ function readPages(markings) {
     const across = width - margin.left - margin.right
     const down = height - margin.top - margin.bottom
     measureBoxes(matching, read, margin, across, down)
-    return { name, width: across - inner.left - inner.right, height: down - inner.top - inner.bottom }
+    const content = { width: across - inner.left - inner.right, height: down - inner.top - inner.bottom }
+    kinds.push({
+      context: context.join(' '), width, height, contentWidth: content.width, contentHeight: content.height,
+      bottomInset: margin.bottom + inner.bottom
+    })
+    return { name, ...content }
   }
 
   // Lets the browser lay out a margin box's content on one line, unless it contains line breaks.
@@ -218,7 +250,7 @@ function readPages(markings) {
   probe.remove()
   probeStyle.remove()
   if (pages.some(({ width, height }) => !(width >= 1 && height >= 1))) throw new Error('The page margins leave no room for content.')
-  return { pages, problems: [...problems] }
+  return { pages, problems: [...problems], kinds, rtl: getComputedStyle(document.documentElement).direction === 'rtl' }
 }
 
 // Runs in the page, at the content width of one kind of page.

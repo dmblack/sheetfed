@@ -91,6 +91,7 @@ const refused = {
   'content too wide for a narrower named page': [`@page narrow { size: A5 } .narrow { page: narrow } ${NOWRAP}`,
     `<p>text</p><div class="narrow">${table(8)}</div>`, /too wide/],
   'content too wide for a narrower first page': [`@page :first { margin: 20mm 70mm } ${NOWRAP}`, table(6), /too wide/],
+  'content too wide for a first page, despite later rules for right pages': [`@page :first { margin: 20mm 70mm } @page :right { margin: 5mm } @page :left { margin: 5mm } ${NOWRAP}`, table(6), /too wide/],
   'content too wide for page padding': [`@page { padding: 0 30mm } ${NOWRAP}`, table(8), /too wide/]
 }
 
@@ -137,6 +138,54 @@ for (const [name, source] of Object.entries(allowed)) {
     await check(source.slice(0, split), source.slice(split + 1))
   })
 }
+
+// Prints each case to see where the text really starts, because Chromium does not always follow CSS order.
+test('uses page rules in the order that Chromium prints them', async () => {
+  const G = '@page { size: A4; margin: 20mm }'
+  const FIRST = '@page :first { margin: 70mm 60mm }'
+  const RIGHT = '@page :right { margin: 35mm 60mm }'
+  const IMPORTANT = '@page :first { margin: 70mm 60mm !important }'
+  const cases = [
+    [[G + FIRST], 70], [[FIRST + G], 70], [[G, FIRST], 70], [[FIRST, G], 20], [[G + FIRST + RIGHT], 70], [[G + RIGHT + FIRST], 70],
+    [[G + FIRST, RIGHT], 35], [[IMPORTANT, G], 70], [[FIRST, '@media print { @page { margin: 20mm } }'], 20], [[`@media screen { ${FIRST} }`, G], 20]
+  ]
+  for (const [sheets, expected] of cases) {
+    const body = (content) => `${sheets.map((css) => `<style>${css}</style>`).join('')}${content}`
+    const pdf = await check('', body('<p style="margin: 0">START</p>'), { page: undefined })
+    const top = Number(/yMin="([\d.]+)"[^>]*>START/.exec(execFileSync('pdftotext', ['-bbox', '-', '-'], { input: pdf }).toString())[1])
+    assert.ok(Math.abs((top / 72) * 25.4 - expected) < 2, `${sheets.join(' | ')} printed ${top}`)
+    // 110 mm only fits when the narrow margins are not used.
+    const wide = check('', body('<p style="width: 110mm; white-space: nowrap">START<span style="float: right">END</span></p>'), { page: undefined })
+    if (expected === 20) await wide
+    else await assert.rejects(wide, /too wide/, sheets.join(' | '))
+  }
+})
+
+test('refuses page rules in layers', async () => {
+  for (const css of ['@layer a { @page { margin: 9mm } }', '@layer a { @media print { @page :first { margin: 9mm } } }']) {
+    await assert.rejects(check(css, '<p>text</p>'), /@page rules inside @layer are not supported/)
+  }
+  await check('@layer a { p { color: red } }', '<p>text</p>')
+})
+
+test('the job replaces general page settings, but not those for first or named pages', async () => {
+  const css = `@page { size: A5; margin: 5mm; border: 9px solid } @page :first { margin-top: 70mm }
+    @page wide { size: A4 landscape } .wide { page: wide }`
+  const pdf = await check(css, '<div>FIRST</div><div class="wide">WIDE</div><div>LAST</div>', {
+    page: { size: 'A4', margins: '30mm', border: '1px solid red' }
+  })
+  const pages = execFileSync('pdftotext', ['-bbox', '-', '-'], { input: pdf }).toString().split('<page ').slice(1).map((page) => {
+    const [, width, height] = /width="([\d.]+)" height="([\d.]+)"/.exec(page)
+    const [, left, top] = /xMin="([\d.]+)" yMin="([\d.]+)"/.exec(page.slice(page.indexOf('<word')))
+    return [width, height, left, top].map((value) => Math.round((value / 72) * 25.4))
+  })
+  const near = (actual, expected) => actual.forEach((value, index) => assert.ok(Math.abs(value - expected[index]) <= 2, `${actual} is not ${expected}`))
+  near(pages[0], [210, 297, 30, 70])
+  near(pages[1], [297, 210, 30, 30])
+  near(pages[2], [210, 297, 30, 30])
+  await assert.rejects(check('@page { @bottom-right { content: "x" } }', '<p>text</p>', { page: { size: 'A4', margins: '20mm', numbers: true } }),
+    /page\.numbers uses @bottom-right/)
+})
 
 test('uses page settings from the document, the job and Chromium\'s default', async () => {
   const wide = `${NOWRAP}|`.slice(0, -1)

@@ -33,15 +33,15 @@ This belongs in the core under the [mission's](../mission.md) three questions. I
 - On an 834-page document, the check added about 2.2 seconds to a 5.2-second job.
 - Timers, observers, print-time scripts and print media listeners did not change the PDF after the document's scripts were stopped.
 - Header and footer tests found text overlapping content and markings. These cases are now refused.
-- The automated content tests cover 44 refused and 23 allowed layouts. Header, footer and marking tests are separate. The layout tests also compare the finished PDF with the expected text. They pass on Debian's full browser and headless shell.
+- The automated content tests cover 45 refused and 23 allowed layouts. They also compare the order of page rules with printed pages. Header, footer and marking tests are separate. The layout tests also compare the finished PDF with the expected text. They pass on Debian's full browser and headless shell.
 
 ## Limits
 
 This is **not a guarantee**. The check can miss:
 
-- text inside images or a canvas, and characters missing from the fonts
+- text inside images or a canvas
 - text that is hard to read but not the same colour as its background
-- repeated text, CSS that Chromium does not support, and changes made by animations or finishers
-- unusual layouts, page rules or cascade layers that Chromium prints differently from the measured layout.
+- repeated text, and changes made by animations or finishers
+- unusual layouts or page rules that Chromium prints differently from the measured layout.
 
 It can also refuse a document that would have printed correctly. The attribute skips checks, so only use it for content that can safely be lost or that does not cover anything important.

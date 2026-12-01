@@ -29,7 +29,7 @@ The prototype's `target.conformance` setting has been removed. It looked like a 
 - Callers can create PDF/A with a finisher, but a job file cannot require it. They must add the finisher and check the result.
 - Jobs that include `target.conformance` are now refused because the field is unknown.
 - Sheetfed trusts what finishers say they handle. It only checks that their output starts like a PDF.
-- Finishers are outside Sheetfed's time limit and must handle stop requests, dates and IDs themselves.
+- Finishers are covered by the job's [time limit](0011-starting-and-stopping.md). They must handle stop requests, dates and IDs themselves.
 
 ## Review this decision if
 

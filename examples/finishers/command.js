@@ -17,7 +17,7 @@ export const external = ({ name, handles, command }) => ({
       const [input, output] = [join(folder, 'in.pdf'), join(folder, 'out.pdf')]
       await writeFile(input, pdf)
       const [executable, ...args] = command(input, output, job)
-      await promisify(execFile)(executable, args, { signal })
+      await promisify(execFile)(executable, args, { signal, killSignal: 'SIGKILL' })
       return await readFile(output)
     } finally {
       await rm(folder, { recursive: true, force: true })

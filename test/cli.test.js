@@ -125,6 +125,23 @@ test('restyles or replaces markings with a module', async () => {
   assert.equal((await run(args('none.cjs'))).code, 2)
 })
 
+test('exits when a finisher is stuck or leaves something running', async () => {
+  const args = (name, ...more) => [job(), '-', '--browser', browser, '--finish', path(name), ...more]
+  writeFileSync(path('stuck.cjs'), 'module.exports = { name: "stuck", run: () => new Promise(() => setInterval(() => {}, 1000)) }')
+  const start = Date.now()
+  const stuck = await run(args('stuck.cjs', '--timeout', '3'))
+  assert.deepEqual([stuck.code, stuck.err, stuck.out.length], [1, 'Publishing timed out after 3 seconds.\n', 0])
+  assert.ok(Date.now() - start < 9000)
+
+  // The whole PDF must still be written before the command exits.
+  writeFileSync(path('open.cjs'), `module.exports = { name: 'open', run: (pdf) => { setInterval(() => {}, 1000); return Buffer.concat([pdf, Buffer.alloc(5e6, 32), Buffer.from('%END')]) } }`)
+  const open = await run(args('open.cjs'))
+  assert.equal(open.code, 0, open.err)
+  assert.ok(open.out.length > 5e6)
+  assert.equal(open.out.subarray(-4).toString(), '%END')
+  for (const value of ['0', '-1', 'x', '90000']) assert.equal((await run([job(), '-', '--browser', browser, `--timeout=${value}`])).code, 2)
+})
+
 test('a failed save keeps the existing PDF', { skip: process.platform === 'win32' }, async () => {
   const output = path('keep.pdf')
   writeFileSync(output, 'ORIGINAL')

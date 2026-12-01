@@ -13,7 +13,10 @@ const ARGS = [
   '--password-store=basic',
   // Supplied files are served by request interception. Anything that bypasses it reaches a dead proxy.
   '--proxy-server=127.0.0.1:9',
-  '--proxy-bypass-list=<-loopback>'
+  '--proxy-bypass-list=<-loopback>',
+  // WebRTC does not use the proxy. The full browser and headless shell each use a different one of these.
+  '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+  '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'
 ]
 
 /** Optional launcher: returns a function that starts Chromium and connects over a private pipe, not a port. */

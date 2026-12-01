@@ -39,4 +39,4 @@ The included module uses the top and bottom centre boxes and allows up to 80 cha
 
 - Markings can use supplied fonts. To do this, set `font-family` in the marking style.
 - A job with markings is refused if its page margins are too small for them.
-- These checks are guard rails, **not a security boundary or a guarantee**. They cannot tell what marking content needs. An unknown CSS feature, or a Chromium change, could affect a marking. Cascade layer order is not modelled, but a document's use of a reserved box is refused even in a layer.
+- These checks are guard rails, **not a security boundary or a guarantee**. They cannot tell what marking content needs. An unknown CSS feature, or a Chromium change, could affect a marking. Page rules in cascade layers are refused.

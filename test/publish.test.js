@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createSocket } from 'node:dgram'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -208,6 +209,8 @@ test('rejects invalid jobs', async () => {
 
 test('any connection can be supplied, and it is always closed', async () => {
   const events = new Map()
+  const real = await run(job('<p>'))
+  let evaluated
   let closed = 0
   const fake = (stuck) => async () => ({
     on: (name, listener) => events.set(name, listener),
@@ -215,12 +218,13 @@ test('any connection can be supplied, and it is always closed', async () => {
     send: async (method) => {
       if (method === stuck) return new Promise(() => {})
       if (method === 'Page.navigate') setImmediate(() => events.get('Page.loadEventFired')())
-      if (method === 'Runtime.evaluate') return { result: { value: { pages: [], problems: [] } } }
-      if (method === 'Page.printToPDF') return { data: Buffer.from('%PDF-fake').toString('base64') }
+      if (method === 'Runtime.evaluate') return { result: { value: evaluated } }
+      if (method === 'Page.printToPDF') return { data: real.toString('base64') }
       return {}
     }
   })
-  assert.equal((await run(job('<p>'), { browser: fake() })).toString(), '%PDF-fake')
+  evaluated = { pages: [], problems: [], links: [], notes: 0, length: 0 }
+  assert.ok((await run(job('<p>'), { browser: fake() })).equals(real))
   await assert.rejects(run(job('<p>'), { browser: fake('Page.printToPDF'), timeout: 200 }), /timed out/)
   assert.equal(closed, 2)
   await assert.rejects(run(job('<p>'), { browser: '/usr/bin/chromium' }), /browser function/)
@@ -236,6 +240,90 @@ test('nothing in the document can change between the check and printing', async 
   const [page] = pages(await run(job('<p>ORIGINAL</p>', { scripts: ['late.js'], page: { size: 'A4', margins: '20mm' } })))
   assert.match(page, /ORIGINAL/)
   assert.doesNotMatch(page, /BEFOREPRINT|MEDIA|RESIZE|TIMER|xxx/)
+})
+
+test('the time limit covers policies, connecting and finishers', async () => {
+  const never = () => new Promise(() => {})
+  const timesOut = async (options, limit = 300) => {
+    const start = Date.now()
+    await assert.rejects(run(job('<p>'), { timeout: limit, ...options }), /timed out after/)
+    assert.ok(Date.now() - start < limit + 4000)
+  }
+  await timesOut({ policies: [never] })
+  await timesOut({ browser: never })
+  const finisher = { name: 'stuck', run: never }
+  await timesOut({ finishers: [finisher] }, 3000)
+
+  // A browser that connects too late must still be closed.
+  let closed = false
+  const late = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    return { send: never, on() {}, close: async () => { closed = true } }
+  }
+  await timesOut({ browser: late })
+  await new Promise((resolve) => setTimeout(resolve, 700))
+  assert.ok(closed)
+
+  // Work that can be stopped is told why, and gets time to clean up.
+  let cleaned = false
+  const polite = {
+    name: 'polite',
+    run: (pdf, copy, read, signal) => new Promise((_, reject) => signal.addEventListener('abort', () => {
+      setTimeout(() => { cleaned = /timed out/.test(signal.reason.message); reject(new Error('stopped')) }, 200)
+    }))
+  }
+  await timesOut({ finishers: [polite] }, 3000)
+  assert.ok(cleaned)
+  for (const timeout of [0, -1, NaN, '5']) await assert.rejects(run(job('<p>'), { timeout }), /timeout must be/)
+})
+
+test('WebRTC cannot send anything, with or without the launcher settings', async () => {
+  const received = []
+  const server = createSocket('udp4')
+  server.on('message', (data) => received.push(data.length))
+  await new Promise((resolve) => server.bind(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+  const attempt = `(async (Connection) => {
+    if (!Connection) return 'removed'
+    const peer = new Connection({ iceServers: [{ urls: 'stun:127.0.0.1:${port}' }] })
+    peer.createDataChannel('x')
+    await peer.setLocalDescription(await peer.createOffer())
+    await new Promise((done) => setTimeout(done, 2000))
+    return 'tried'
+  })`
+  try {
+    // Prove that the server works, so that nothing received means nothing sent.
+    const control = createSocket('udp4')
+    await new Promise((resolve) => control.send('control', port, '127.0.0.1', resolve))
+    control.close()
+    while (!received.length) await new Promise((resolve) => setTimeout(resolve, 10))
+    received.length = 0
+
+    // The launcher's settings, without the rest of Sheetfed.
+    const { send, close } = await browser()
+    try {
+      const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
+      const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
+      const { result } = await send('Runtime.evaluate', {
+        expression: `${attempt}(RTCPeerConnection)`, awaitPromise: true, returnByValue: true
+      }, sessionId)
+      assert.equal(result.value, 'tried')
+    } finally {
+      await close()
+    }
+    assert.deepEqual(received, [])
+
+    // The core removes WebRTC from the page and its frames.
+    writeFileSync(join(root, 'rtc.js'), `window.publishReady = (async () => {
+      const frame = document.body.appendChild(document.createElement('iframe'))
+      const results = [${attempt}(window.RTCPeerConnection), ${attempt}(window.webkitRTCPeerConnection), ${attempt}(frame.contentWindow.RTCPeerConnection)]
+      throw new Error('WEBRTC ' + (await Promise.all(results)).join())
+    })()`)
+    await assert.rejects(run(job('<p>', { scripts: ['rtc.js'] })), /WEBRTC removed,removed,removed/)
+    assert.deepEqual(received, [])
+  } finally {
+    server.close()
+  }
 })
 
 test('times out, reports a bad browser and cleans up', async () => {

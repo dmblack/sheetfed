@@ -42,6 +42,13 @@ Crop marks and bleed did not change the page boxes in a Chromium PDF. They were 
 
 ## Consequences
 
-- Documents cannot use the features marked **No** for Chromium. Chromium ignores the CSS, so **the missing feature does not cause an error**, and the content check cannot detect it.
-- Some have simple alternatives. A named page can have a fixed section title, link text can be written in the HTML, and notes can go at the end of a section.
-- There is no simple built-in way to add page numbers to a table of contents. Links and PDF bookmarks still work.
+- Sheetfed adds page numbers for links and footnotes itself. See [0020](0020-page-numbers-and-footnotes.md).
+- Other features marked **No** for Chromium cannot be used. They are refused instead of being ignored. See [0021](0021-missing-characters-and-unsupported-features.md).
+- A named page can have a fixed section title, and link text can be written in the HTML.
+
+### Order of page rules
+
+In Chromium 156.0.8078.79, tests of real PDFs in both browsers showed that `:first`, `:left`, `:right` and named page rules only outrank general `@page` rules **in the same stylesheet**. A later stylesheet wins, even if its rule is less specific. Layers did not follow the order that CSS defines.
+
+- The content check uses the order that Chromium uses, and page rules in layers are refused.
+- Job page settings replace the document's general page settings. They do not replace its `:first`, `:left`, `:right` or named page settings. Before this change, they could turn off the document's landscape pages.
