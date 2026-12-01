@@ -86,7 +86,7 @@ function findProblems(pdf, expected) {
 }
 
 // Sheetfed's own check would refuse the deliberate mistakes below, so those layouts turn it off.
-async function layOut(make, attributes = '') {
+async function layOut(make, attributes = '', markings = { classification: 'EXAMPLE', handling: 'Handling' }) {
   count = 0
   const [css, body] = make()
   const expected = Array.from({ length: count }, (_, index) => `K${String(index + 1).padStart(4, '0')}`)
@@ -95,7 +95,7 @@ async function layOut(make, attributes = '') {
   const pdf = await publish({
     document: 'document.html',
     page: { size: 'A4', margins: '20mm' },
-    markings: { classification: 'EXAMPLE', handling: 'Handling' },
+    markings,
     target: { type: 'pdf' }
   }, { browser: chromium(process.env.BROWSER), root, policies: [] })
   return { problems: findProblems(pdf, expected), pages: readWords(pdf).length }
@@ -166,6 +166,6 @@ test('the checker finds hidden text when most words are hidden', async () => {
 })
 
 test('the checker finds text in the margins', async () => {
-  const { problems } = await layOut(() => ['@page :first { margin: 5mm !important }', paragraphs(3)])
+  const { problems } = await layOut(() => ['@page :first { margin: 5mm !important }', paragraphs(3)], '', {}) // Markings would not fit.
   assert.deepEqual(problems, { outside: ['K0001', 'K0002', 'K0003'] })
 })

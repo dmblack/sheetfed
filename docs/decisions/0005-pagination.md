@@ -1,34 +1,47 @@
-# 0005: Choose how pages are laid out
+# 0005: Use Chromium's page layout, without paged.js
 
-- **Status:** Proposed (Chromium layout, with paged.js optional)
+- **Status:** Accepted
 - **Date:** 2026-12-01
 
 ## Context
 
-Earlier work used paged.js because Chromium could lose or cover content. That risk is not acceptable. Requiring callers to supply paged.js has also been suggested.
+Earlier work used paged.js because Chromium could lose or cover content. The project owner decided that paged.js is not needed if Sheetfed has its own protection.
 
-That earlier work also wrapped wide content, and checked that all the text was present and fitted the page. These protections were separate from paged.js.
+## Decision
 
-## Proposed decision
+Use Chromium's page layout. Do not include, require or document paged.js. [The content check](0019-content-check.md) provides the protection.
 
-Use Chromium's page layout, and let callers supply paged.js or another layout script if they want one. Do not require paged.js. With either approach, [0019](0019-content-check.md) checks the result before printing.
+Callers can still supply their own layout scripts. Scripts that remove the real page margins, including paged.js, cannot be used with markings. Sheetfed refuses those jobs because there is no space for the markings.
 
 ## Evidence
 
-Chromium 156.0.8078.79 was compared with paged.js 0.4.3 on the full browser. The content check was off for these results, so they show what each one does without it.
+Chromium 156.0.8078.79 was compared with paged.js 0.4.3 on the full browser, with the content check off.
 
-| Layouts | Chromium | paged.js |
+- **Protection:** paged.js avoided covering text with fixed headers and footers. In most other risky layouts it also lost text, and in some it lost text that Chromium kept. The content check now refuses the cases where Chromium lost or covered text.
+- **Repeated text:** a table with its `<tfoot>` before its rows had its first page of rows repeated. This stopped when the footer came after the rows, or was removed. Chromium did not repeat them.
+
+Each feature below was checked in a real PDF:
+
+| Feature | Chromium | paged.js |
 | --- | --- | --- |
-| 20 ordinary layouts, including long tables, flex, grid, floats and a header in the page margin | No problems found | No problems found in 19. A repeated table footer caused 43 repeated words |
-| Fixed headers and footers | Covered text | No text covered |
-| Text in wide tables, long words, code, fixed-height boxes, text that is cut short, and closed `details` | Lost text in most cases. Shrunk all the text to fit some wide tables | Lost text in most cases, and in some that Chromium kept |
+| Page numbers and totals; `:first`, `:left` and `:right` pages | Yes | Yes |
+| Named pages with different sizes and headers | Yes | Yes |
+| Orphans and widows, links and PDF bookmarks | Yes | Yes |
+| Repeated table headers and footers | Yes | No |
+| **Page numbers of links, such as in a table of contents (`target-counter`)** | **No** | Yes |
+| **Text of link targets (`target-text`)** | **No** | Yes |
+| **Section titles in page headers (`string-set`)** | **No** | Yes |
+| **Elements moved into page headers (`position: running()`)** | **No** | Yes |
+| **Footnotes (`float: footnote`)** | **No** | Yes |
+| **Blank pages that make a section start on the right, and their styles (`:blank`)** | **No** | Yes |
+| **Numbered pages (`:nth()`)** | **No** | Yes |
+| Dotted leaders (`leader()`) | No | No |
+| Restarting page numbers | Only with `@page` `counter-reset` in this test | Only with `counter-reset` on an element |
 
-**Why paged.js repeated words:** the test table had its `<tfoot>` before its rows in the HTML, which is valid. Chromium displays that footer below the rows. paged.js then put the first 43 rows on two pages. The repetition stopped when the same footer came after the rows, or was removed. This suggests that paged.js splits content in HTML order, but the exact line of code was not traced. The content check does not look for repeated text.
-
-The latest stable paged.js release found was 0.4.3, from July 2023. Later versions were betas.
+Crop marks and bleed did not change the page boxes in a Chromium PDF. They were not tested in paged.js.
 
 ## Consequences
 
-- paged.js alone does not prevent lost text, so requiring it would not remove the risk.
-- Documents with fixed headers or footers must use page margin boxes or a suitable layout script.
-- Callers choose the page size.
+- Documents cannot use the features marked **No** for Chromium. Chromium ignores the CSS, so **the missing feature does not cause an error**, and the content check cannot detect it.
+- Some have simple alternatives. A named page can have a fixed section title, link text can be written in the HTML, and notes can go at the end of a section.
+- There is no simple built-in way to add page numbers to a table of contents. Links and PDF bookmarks still work.

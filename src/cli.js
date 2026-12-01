@@ -16,7 +16,7 @@ Use - as the output to write the PDF to standard output. Messages go to standard
 
   --browser <path>      Chromium or chromium-headless-shell
   --file <name>=<path>  Supply a file from outside the job folder. Repeat to add more.
-  --markings <module>   Replace the markings with a function, or restyle them with { css, space, maxLength }
+  --markings <module>   Replace the markings with a function, or restyle them with { style, maxLength }
   --policy <module>     Add a policy that can refuse the job. Repeat to add more.
   --finish <module>     Add a finisher. Repeat to add more; they run in order.
   --strict              Only allow markings listed in CLASSIFICATION and DLM

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { chromium } from '../src/chromium.js'
-import { createMarkings, environmentPolicy, PolicyError, publish } from '../src/publish.js'
+import { environmentPolicy, PolicyError, publish } from '../src/publish.js'
 
 const browser = chromium(process.env.BROWSER)
 let root
@@ -25,21 +25,6 @@ const job = (body, extra = {}, head) => {
 const run = (input, options = {}) => publish(input, { browser, root, policies: [], ...options })
 const pages = (pdf) => execFileSync('pdftotext', ['-layout', '-', '-'], { input: pdf }).toString().split('\f').slice(0, -1)
 
-/** Counts red pixels in the top and bottom 8% of page one. Extracted text alone can be hidden. */
-function redBands(pdf) {
-  const ppm = execFileSync('pdftoppm', ['-r', '50', '-f', '1', '-l', '1', '-singlefile', '-'], { input: pdf, maxBuffer: 1e8 })
-  const header = /^P6\s+(\d+)\s+(\d+)\s+255\s/.exec(ppm.subarray(0, 50).toString('latin1'))
-  const [width, height] = [Number(header[1]), Number(header[2])]
-  const count = (from, to) => {
-    let red = 0
-    for (let i = header[0].length + from * width * 3; i < header[0].length + to * width * 3; i += 3) {
-      if (ppm[i] > 150 && ppm[i + 1] < 150 && ppm[i + 2] < 150) red += 1
-    }
-    return red
-  }
-  return [count(0, Math.floor(height * 0.08)), count(Math.floor(height * 0.92), height)]
-}
-
 test('the environment policy only limits markings when it is on', () => {
   const check = (markings, env, strict) => environmentPolicy({ env, strict })({ markings })
   const env = { STRICT_MARKINGS: '1', CLASSIFICATION: 'OFFICIAL | SECRET', DLM: 'Legal' }
@@ -49,30 +34,14 @@ test('the environment policy only limits markings when it is on', () => {
   assert.throws(() => check({ classification: 'secret' }, env), /not allowed/)
   assert.throws(() => check({ classification: 'SECRET', handling: 'Other' }, env), /not allowed by DLM/)
   assert.throws(() => check(undefined, env), /classification is required/)
+  const pages = (annex) => ({ classification: 'OFFICIAL', pages: { annex } })
+  check(pages({ classification: 'SECRET', handling: 'Legal' }), env)
+  assert.throws(() => check(pages({ classification: 'TOP SECRET' }), env), /"TOP SECRET" is not allowed/)
+  assert.throws(() => check(pages({ classification: 'SECRET', handling: 'Other' }), env), /"Other" is not allowed/)
+  assert.throws(() => check(pages({ handling: 'Legal' }), env), /classification is required/)
   assert.throws(() => check({ classification: 'SECRET' }, {}, true), /not allowed/)
   for (const on of ['true', 'yes', 'on']) assert.throws(() => check({}, { STRICT_MARKINGS: on }, false))
   for (const off of [undefined, '', '0', 'false']) check({ classification: 'ANY' }, { STRICT_MARKINGS: off })
-})
-
-test('markings can be restyled or replaced, and must reserve their space', async () => {
-  const create = createMarkings({ css: '.markings { color: green }', space: 25, maxLength: 5 })
-  const made = create({ classification: '<img>' })
-  assert.match(made.header, /color: green.*&#60;img&#62;/)
-  assert.deepEqual([made.top, made.bottom], [25, 25])
-  assert.throws(() => create({ classification: 'TOO LONG' }), /up to 5 characters/)
-  assert.throws(() => create({ other: 'x' }), /Unknown field: markings\.other/)
-  assert.equal(create(undefined), null)
-  for (const options of [{ css: '</style><b>' }, { css: 1 }, { space: 0 }, { space: NaN }, { maxLength: 0 }]) {
-    assert.throws(() => createMarkings(options))
-  }
-
-  const input = job('<p>x', { page: { margins: '20mm' }, markings: { level: 'RED' } })
-  const custom = ({ level }) => ({ header: `<span style="font-size:10px">TOP-${level}</span>`, footer: '', top: 20, bottom: 0 })
-  assert.match(pages(await run(input, { markings: custom }))[0], /TOP-RED/)
-  await assert.rejects(run(input), /Unknown field: markings\.level/)
-  await assert.rejects(run(input, { markings: (value) => ({ ...custom(value), top: 21 }) }), /at least 21mm at the top/)
-  await assert.rejects(run(input, { markings: () => null }), /did not return/)
-  await assert.rejects(run(input, { markings: () => ({ header: 'x', footer: 'x' }) }), /did not return/)
 })
 
 test('any policy can refuse a job before the browser starts, but not change it', async () => {
@@ -147,35 +116,6 @@ test('prints markings, page numbers, page size and style values', async () => {
     assert.match(page, new RegExp(`${index + 1} ?/ ?2`))
   })
   assert.match(execFileSync('pdfinfo', ['-'], { input: pdf }).toString(), /Page size:\s+84\d(\.\d+)? x 59\d/)
-})
-
-test('document CSS cannot cover or remove the markings', async () => {
-  const head = '<style>@page{size:A4;margin:0!important;@top-center{content:"X"!important}} *{color:white!important}</style>'
-  const cover = '<div data-sheetfed-allow-hidden style="position:fixed;inset:0;background:white;z-index:2147483647"></div>'
-  const marked = await run(job(`<p>x${cover}`, { markings: { classification: 'SECRET' }, page: { margins: '15mm' } }, head))
-  const unmarked = await run(job(`<p>x${cover}`, {}, head))
-  for (const red of redBands(marked)) assert.ok(red > 10, `only ${red} red pixels`)
-  assert.deepEqual(redBands(unmarked), [0, 0])
-})
-
-test('content stays clear of the markings', async () => {
-  const long = 'W'.repeat(80)
-  const input = job('<p>CONTENT</p>'.repeat(120), {
-    page: { size: 'A4', margins: '15mm' }, markings: { classification: long, handling: long }
-  }, '<style>@page { margin: 0 }</style>')
-  const bbox = execFileSync('pdftotext', ['-bbox', '-', '-'], { input: await run(input) }).toString()
-  const words = [...bbox.matchAll(/yMin="([\d.]+)".*?yMax="([\d.]+)">(\w+)</g)].map(([, top, bottom, word]) => ({ top: +top, bottom: +bottom, word }))
-  const bands = words.filter(({ word }) => /^W+$/.test(word))
-  const content = words.filter(({ word }) => word === 'CONTENT')
-  const lowestHeader = Math.max(...bands.filter(({ top }) => top < 400).map(({ bottom }) => bottom))
-  const highestFooter = Math.min(...bands.filter(({ top }) => top > 400).map(({ top }) => top))
-  assert.equal(content.length, 120)
-  assert.ok(content.every(({ top, bottom }) => top > lowestHeader && bottom < highestFooter), `${lowestHeader} ${highestFooter}`)
-  for (const margins of [undefined, '10mm', '20mm 20mm 5mm', '20%', 'auto']) {
-    await assert.rejects(run({ ...input, page: { margins } }), /at least 15mm/)
-  }
-  await assert.rejects(run({ ...input, markings: { classification: 'W'.repeat(81) } }), /Invalid markings/)
-  await assert.rejects(run({ ...input, markings: { classification: 'A\nB' } }), /Invalid markings/)
 })
 
 test('the same job with a date gives identical bytes', async () => {
@@ -275,7 +215,7 @@ test('any connection can be supplied, and it is always closed', async () => {
     send: async (method) => {
       if (method === stuck) return new Promise(() => {})
       if (method === 'Page.navigate') setImmediate(() => events.get('Page.loadEventFired')())
-      if (method === 'Runtime.evaluate') return { result: { value: [] } }
+      if (method === 'Runtime.evaluate') return { result: { value: { pages: [], problems: [] } } }
       if (method === 'Page.printToPDF') return { data: Buffer.from('%PDF-fake').toString('base64') }
       return {}
     }
@@ -284,6 +224,18 @@ test('any connection can be supplied, and it is always closed', async () => {
   await assert.rejects(run(job('<p>'), { browser: fake('Page.printToPDF'), timeout: 200 }), /timed out/)
   assert.equal(closed, 2)
   await assert.rejects(run(job('<p>'), { browser: '/usr/bin/chromium' }), /browser function/)
+})
+
+test('nothing in the document can change between the check and printing', async () => {
+  writeFileSync(join(root, 'late.js'), `
+    const add = (name) => document.body.append(' ' + name + 'x'.repeat(300))
+    addEventListener('beforeprint', () => add('BEFOREPRINT'))
+    matchMedia('print').addEventListener('change', () => add('MEDIA'))
+    new ResizeObserver(() => document.readyState === 'complete' && innerWidth < 700 && add('RESIZE')).observe(document.documentElement)
+    window.publishReady = new Promise((done) => setTimeout(() => { setInterval(() => innerWidth < 700 && add('TIMER'), 1); done() }, 100))`)
+  const [page] = pages(await run(job('<p>ORIGINAL</p>', { scripts: ['late.js'], page: { size: 'A4', margins: '20mm' } })))
+  assert.match(page, /ORIGINAL/)
+  assert.doesNotMatch(page, /BEFOREPRINT|MEDIA|RESIZE|TIMER|xxx/)
 })
 
 test('times out, reports a bad browser and cleans up', async () => {

@@ -14,4 +14,4 @@ Finishers are code, so a job file cannot name them. A job can name scripts, but 
 - The core stays small, and each part can be replaced and tested separately.
 - Callers choose, update and license their own dependencies.
 - A custom browser connection must provide its own isolation. Only the included launcher has been tested with a real browser.
-- One exception: Chromium ignored a font supplied for its print header and footer, so markings use a font installed on the host.
+- Markings can use a supplied font. They use a font installed on the host unless their style names a supplied one.

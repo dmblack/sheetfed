@@ -10,11 +10,13 @@ const allowed = (value = '') => value.split('|').map((item) => item.trim()).filt
  */
 export const environmentPolicy = ({ env = process.env, strict = false } = {}) => ({ markings = {} }) => {
   if (!strict && !isOn(env.STRICT_MARKINGS)) return
-  const { classification, handling } = markings
-  if (!classification) throw new Error('Strict markings: a classification is required.')
-  for (const [value, name] of [[classification, 'CLASSIFICATION'], [handling, 'DLM']]) {
-    if (value && !allowed(env[name]).includes(value)) {
-      throw new Error(`Strict markings: "${value}" is not allowed by ${name}.`)
+  // Check the usual marking and the marking for every page name.
+  for (const { classification, handling } of [markings, ...Object.values(markings.pages ?? {})]) {
+    if (!classification) throw new Error('Strict markings: a classification is required.')
+    for (const [value, name] of [[classification, 'CLASSIFICATION'], [handling, 'DLM']]) {
+      if (value && !allowed(env[name]).includes(value)) {
+        throw new Error(`Strict markings: "${value}" is not allowed by ${name}.`)
+      }
     }
   }
 }

@@ -1,13 +1,13 @@
 # 0015: Do not support containers
 
-- **Status:** Accepted (no support); Implemented (Docker for tests)
+- **Status:** Accepted
 - **Date:** 2026-12-01
 
 ## Decision
 
 Do not provide container images, container settings or support for running Sheetfed in a container.
 
-Docker is used only in the automated tests, to give them a known Debian system. The test image is not published. This use of Docker is an implementation choice and can be replaced.
+Use Docker only during development, including for the automated tests on GitHub. It gives those tests a known Debian system. Do not publish the test image or require Docker to build or run Sheetfed.
 
 ## Consequences
 

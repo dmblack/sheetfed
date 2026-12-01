@@ -111,14 +111,18 @@ test('supplies files by name and adds policies to the environment policy', async
 test('restyles or replaces markings with a module', async () => {
   const marked = { markings: { classification: 'A' }, page: { margins: '20mm' } }
   const args = (name) => [job(marked), '-', '--browser', browser, '--markings', path(name)]
-  writeFileSync(path('style.mjs'), 'export default { css: ".markings { color: green }", space: 20 }')
-  writeFileSync(path('tall.mjs'), 'export default { space: 21 }')
-  writeFileSync(path('badstyle.mjs'), 'export default { space: "tall" }')
-  writeFileSync(path('own.cjs'), 'module.exports = () => ({ header: "", footer: "", top: 0, bottom: 0 })')
+  writeFileSync(path('style.mjs'), 'export default { style: { color: "green", "font-size": "12pt" } }')
+  writeFileSync(path('tall.mjs'), 'export default { style: { "font-size": "90pt" } }')
+  writeFileSync(path('badstyle.mjs'), 'export default { maxLength: "long" }')
+  writeFileSync(path('own.cjs'), `module.exports = () => ({ '': { 'top-left': { content: '"OWN"' } } })`)
+  writeFileSync(path('none.cjs'), 'module.exports = () => null')
   assert.equal((await run(args('style.mjs'))).code, 0)
   assert.equal((await run(args('own.cjs'))).code, 0)
-  assert.match((await run(args('tall.mjs'))).err, /at least 21mm/)
+  const tall = await run(args('tall.mjs'))
+  assert.equal(tall.code, 2)
+  assert.match(tall.err, /@top-center does not fit in the page margin/)
   assert.equal((await run(args('badstyle.mjs'))).code, 2)
+  assert.equal((await run(args('none.cjs'))).code, 2)
 })
 
 test('a failed save keeps the existing PDF', { skip: process.platform === 'win32' }, async () => {

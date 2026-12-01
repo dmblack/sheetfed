@@ -11,7 +11,7 @@ Network and system administrators need a way to help ensure that Sheetfed is use
 ## Decision
 
 - A policy is a function that checks a copy of the job before the browser starts. It refuses the job by throwing an error or returning `false`. Any error is a refusal, and a policy cannot change the job.
-- The included environment policy has the same marking rules as before. It does nothing unless `STRICT_MARKINGS` or its `strict` option is on.
+- The included environment policy has the same marking rules as before, and applies them to the usual marking and to every marking in `markings.pages`. It does nothing unless `STRICT_MARKINGS` or its `strict` option is on.
 - The library uses the environment policy by default. Callers can replace it with their own `policies`.
 - The command always includes the environment policy. `--policy` adds checks but cannot replace it, and `--strict` turns it on.
 

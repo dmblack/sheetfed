@@ -14,8 +14,8 @@ Do not rewrite the decision in an accepted record. Add a new record that replace
 | [0002](0002-chromium.md) | Use Chromium to lay out and print documents | Accepted |
 | [0003](0003-caller-supplies-dependencies.md) | Let the caller supply every dependency | Accepted |
 | [0004](0004-browser-launch.md) | Start Chromium with a private pipe, temporary profile and sandbox | Accepted |
-| [0005](0005-pagination.md) | Choose how pages are laid out | Proposed (Chromium layout, with paged.js optional) |
-| [0006](0006-markings-and-strict-mode.md) | Print markings outside the document | Accepted (portable, replaceable styles); Implemented (details). The strict mode decision was accepted, then replaced by [0017](0017-pluggable-policies.md) |
+| [0005](0005-pagination.md) | Use Chromium's page layout, without paged.js | Accepted |
+| [0006](0006-markings-and-strict-mode.md) | Print markings in page margin boxes | Accepted (portable, replaceable styles); Implemented (details). The strict mode decision was accepted, then replaced by [0017](0017-pluggable-policies.md) |
 | [0007](0007-file-and-network-access.md) | Load files only from the job folder or the caller | Accepted (file sources); Implemented (details) |
 | [0008](0008-finishers-and-pdfa.md) | Use finishers for attachments, and leave PDF/A to callers | Accepted |
 | [0009](0009-reproducibility.md) | Support reproducible output without guaranteeing it | Accepted |
@@ -24,7 +24,7 @@ Do not rewrite the decision in an accepted record. Add a new record that replace
 | [0012](0012-build-release-and-update.md) | Build, release and update through GitHub | Accepted (public GitHub repository and development branch); Implemented (checks defined); Proposed (releases) |
 | [0013](0013-name.md) | Name the project Sheetfed | Accepted |
 | [0014](0014-mit-licence.md) | Use the MIT licence | Accepted |
-| [0015](0015-no-container-support.md) | Do not support containers | Accepted (no support); Implemented (Docker for tests) |
+| [0015](0015-no-container-support.md) | Do not support containers | Accepted |
 | [0016](0016-mission.md) | Set a publishing-only mission | Accepted |
 | [0017](0017-pluggable-policies.md) | Make policy checks optional and pluggable | Accepted (optional, pluggable checks); Implemented (details) |
 | [0018](0018-date-versions.md) | Use dates as versions | Accepted (date format and release tags); Proposed (details). Not built yet |

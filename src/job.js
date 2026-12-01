@@ -5,20 +5,6 @@ import { posix, resolve, sep } from 'node:path'
 export class JobError extends Error {}
 
 const PAGE_VALUE = /^[\w.#%(), -]+$/
-const UNITS = { mm: 1, cm: 10, in: 25.4, pt: 25.4 / 72, px: 25.4 / 96 }
-
-/** Chromium prints markings without reserving space, so the page margins must leave room for them. */
-export function requireSpace({ margins = '' } = {}, { top: needTop, bottom: needBottom }) {
-  const sizes = margins.trim().split(/\s+/).map((value) => {
-    const [, number, unit] = /^(\d+(?:\.\d+)?)(mm|cm|in|pt|px)$/.exec(value) ?? []
-    return number * UNITS[unit]
-  })
-  const [top, , bottom = top] = sizes
-  if (sizes.length > 4 || sizes.some(Number.isNaN) || top < needTop || bottom < needBottom) {
-    throw new JobError(`Markings need page.margins with at least ${needTop}mm at the top and ${needBottom}mm at the bottom.`)
-  }
-}
-
 // Unknown fields are errors: a misspelt "markings" must not produce an unmarked document.
 function only(value, where, ...keys) {
   if (value === undefined) return

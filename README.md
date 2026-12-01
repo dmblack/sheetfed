@@ -87,7 +87,7 @@ Only `document` and `target.type` are required. Unknown fields are errors, so a 
 | `style` | Sets CSS variables. `bodyFont` becomes `--body-font`, and your CSS decides how to use it. |
 | `scripts` | Runs scripts, in order. If one sets `window.publishReady` to a promise, printing waits for it. |
 | `page` | Sets CSS `@page` values: `size`, `orientation`, `margins`, `border` and `padding`. `numbers` adds "1 / 4". |
-| `markings` | The text of the markings. By default, `classification` and `handling`. Styles are supplied separately. |
+| `markings` | The text of the markings: `classification`, `handling` and `pages` by default. Styles are supplied separately. |
 | `target.date` | Replaces Chromium's PDF dates so that output can be reproduced. If omitted, the current time is used. |
 | `target.attachments` | Files to embed: `name`, `source`, and optional `mediaType` and `description`. Needs a finisher. |
 
@@ -119,17 +119,40 @@ You can also turn it on with `--strict`, or with `environmentPolicy({ strict: tr
 
 Policies check the job. They do not check text in the document or changes made by finishers.
 
-### Marking styles
+### Markings
 
-Markings are printed in Chromium's header and footer, above the document. The included module prints `classification` and `handling`. By default, it needs `page.margins` of at least 15 mm at the top and bottom, and allows up to 80 characters for each marking. These defaults do not claim to meet any marking standard.
+By default, `classification` and `handling` are printed at the top and bottom of every page. For different markings on different pages, give each section a CSS page name:
 
-To change the styles, use `--markings style.js`. Set `space` to the number of millimetres your styles need at the top and bottom:
-
-```js
-export default { css: '.markings { font: 14px serif } .classification { color: red }', space: 20, maxLength: 60 }
+```json
+"markings": {
+  "classification": "OFFICIAL",
+  "pages": { "annex": { "classification": "SECRET", "handling": "Example" } }
+}
 ```
 
-In the library, use `markings: createMarkings({ css, space, maxLength })`. To replace the module, supply a function that receives `job.markings`. It must return `{ header, footer, top, bottom }`, or `null` if the job has no markings. `header` and `footer` are HTML. `top` and `bottom` are the space they need in millimetres. Sheetfed reserves this space but does not measure the markings. Very specific `!important` page rules can still override the margins, so check the result.
+```html
+<style>.annex { page: annex }</style>
+<body>
+  <main>Usual content</main>
+  <section class="annex">Annex content</section>
+</body>
+```
+
+Each differently marked section starts on a new page. **Put each section directly inside `<body>` as a normal block.** Sheetfed refuses layouts that could put content on a page with the wrong marking, and markings for page names that are not used. Pages without their own marking use the usual one. Sheetfed does not know which marking content needs, so the author must choose the right page name.
+
+Markings use the `@top-center` and `@bottom-center` page margin boxes, so documents with markings cannot use those boxes. Other page headers and footers can be printed beside them if they fit. Sheetfed refuses the job if its margins are too small, or if it uses a style known to hide or change markings.
+
+To change the style, use `--markings style.js`. To use a supplied font, set `font-family` to its name:
+
+```js
+export default { style: { color: '#c00000', 'font-family': 'Arimo', 'font-size': '10pt' }, maxLength: 60 }
+```
+
+In the library, use `markings: createMarkings({ style, maxLength })`. The default styles do not claim to meet any marking standard. To replace the module, supply a function that receives `job.markings` and returns page margin boxes, or `null` if the job has no markings. The name `''` is required, and is used for every page without its own marking:
+
+```js
+export default ({ level }) => ({ '': { 'top-left': { content: JSON.stringify(level), color: 'red' } } })
+```
 
 ## Content check
 
@@ -140,17 +163,19 @@ Some content could be lost or hard to read:
   <td> "Long value" is too wide for the page, or is off its edge
 ```
 
-It finds problems such as wide tables, long words, boxes that hide text, covered or overlapping text, fixed headers and closed `details`. It also refuses content that is too wide even when Chromium could shrink the whole document to fit. It works with or without a layout script.
+It finds problems such as wide tables, long words, boxes that hide text, covered, overlapping or invisible text, fixed headers, closed `details`, and page headers or footers that do not fit. The document's scripts are stopped before the check, so they cannot change it before printing. It also refuses content that is too wide even when Chromium could shrink the whole document to fit.
 
-To fix wide content, let it wrap (for example, with `overflow-wrap: anywhere` or `white-space: pre-wrap`), use fewer columns, or put it on a landscape page. If hiding something is intentional, add `data-sheetfed-allow-hidden` to that element. This skips the check for everything inside it, so use it carefully.
+To fix wide content, let it wrap (for example, with `overflow-wrap: anywhere` or `white-space: pre-wrap`), use fewer columns, or put it on a landscape page. If hiding something is intentional, add `data-sheetfed-allow-hidden` to that element. This skips the check for everything inside it, so use it carefully. It does not turn off the checks that keep content on pages with the right marking.
 
 This is a guard rail, **not a guarantee**. See [decision 0019](docs/decisions/0019-content-check.md) for its limits.
 
 ## Page layout
 
-Use Chromium's CSS `@page` support for margins, headers, footers and page numbers. It has supported content in page margins, such as `@bottom-right`, since [version 131](https://developer.chrome.com/blog/print-margins). Put page headers in margin boxes, because `position: fixed` headers can cover content.
+Use Chromium's CSS `@page` support for margins, headers, footers and page numbers. It has supported content in page margins, such as `@bottom-right`, since [version 131](https://developer.chrome.com/blog/print-margins). Do not use `position: fixed` for page headers, because it can cover content.
 
-Scripts can change the layout before printing. For example, to use [paged.js](https://pagedjs.org), put its `paged.polyfill.js` and the files from `examples/pagedjs` in the job folder. Set `"scripts": ["before.js", "paged.polyfill.js", "after.js"]`. paged.js does not prevent lost text by itself, and can repeat rows when a table's `<tfoot>` comes before them. See [decision 0005](docs/decisions/0005-pagination.md).
+Chromium does not support some print features, including **page numbers in a table of contents, section titles in page headers and footnotes**. It ignores their CSS without an error. See [decision 0005](docs/decisions/0005-pagination.md) for the features tested.
+
+Scripts can change the layout before printing. They cannot remove the real page margins if the job has markings.
 
 Choose the page size in the job, using a standard CSS name such as `A4` or `Letter`, or dimensions such as `210mm 297mm`.
 
@@ -175,7 +200,7 @@ PDF/A is outside Sheetfed's scope. Callers who need it can supply a finisher, an
 
 With `target.date` set, repeat runs on the same machine gave identical bytes. Different Chromium versions or fonts can change the output. Finishers can too, and must handle their own dates and IDs.
 
-Chromium ignored a supplied font in its header and footer, so **markings use a font installed on the host**. Text in the document can also fall back to an installed font if the supplied fonts lack a character. To reduce differences between machines, use the same operating system, Chromium build, installed fonts, CPU architecture and settings. Matching output between machines has not been tested.
+Markings use a font installed on the host unless their style names a supplied font. Text can also fall back to an installed font if the supplied fonts lack a character. To reduce differences between machines, use the same operating system, Chromium build, installed fonts, CPU architecture and settings. Matching output between machines has not been tested.
 
 **No Chromium guarantee of identical output was found**, either between platforms or between versions (checked 2026-12-01):
 
@@ -198,7 +223,7 @@ Run the tests on each browser you support, because these are different programs:
 - `chromium --headless` is the full browser without a visible window ("new" headless mode).
 - `chromium-headless-shell`, or `chrome-headless-shell` from Google, is the smaller "old" headless mode. It has been [separate from Chrome since version 132](https://developer.chrome.com/blog/removing-headless-old-from-chrome).
 
-The tests cover the command, library, content check and page layout. The layout tests read the finished PDFs and look for missing, repeated, hidden or overlapping text. They also include deliberate mistakes to check that these problems can be found. paged.js, pdf-lib and Ghostscript are not in the automated tests and were only checked by hand.
+The tests cover the command, library, content check and page layout. The layout tests read the finished PDFs and look for missing, repeated, hidden or overlapping text. They also include deliberate mistakes to check that these problems can be found. pdf-lib and Ghostscript are not in the automated tests and were only checked by hand.
 
 ## Develop, build and release
 
@@ -217,7 +242,7 @@ SHEETFED=dist/sheetfed BROWSER=/usr/bin/chromium-headless-shell node --test test
 - Building twice on the same machine gave identical files. Use the same Node and esbuild versions to repeat a build.
 - Only Linux x64 has been built and tested. Node's regular tests of this feature do not cover Alpine Linux or Intel Macs.
 
-**Check:** GitHub tests the source and binary on both browsers. Docker is used only to give these tests a known Debian system. Sheetfed [does not support running in containers](docs/decisions/0015-no-container-support.md). To run the same checks locally:
+**Check:** GitHub tests the source and binary on both browsers. Docker is used only in development, to give these tests a known Debian system. Sheetfed [does not support running in containers](docs/decisions/0015-no-container-support.md). To run the same checks locally:
 
 ```sh
 docker build -f ci/Dockerfile -t sheetfed-ci .
