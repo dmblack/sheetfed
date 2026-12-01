@@ -21,6 +21,7 @@ import { publish } from './src/publish.js'
 const pdf = await publish(job, {
   browser: chromium('/usr/bin/chromium'), // required
   root: './examples/basic',               // required; job paths cannot leave this folder
+  files: {},                              // optional; other files by name, as paths or contents
   finishers: []                           // optional
 })
 ```
@@ -31,7 +32,7 @@ const pdf = await publish(job, {
 | --- | --- | --- |
 | **Start** | Job file, output path and `--browser` | Job object, `root` and a `browser` function |
 | **Result** | A PDF file, or standard output if the output is `-` | PDF bytes |
-| **Errors** | Message on standard error and an exit code | `JobError`, `MarkingError` or another error |
+| **Errors** | Message on standard error and an exit code | `JobError`, `PolicyError` or another error |
 | **Stop** | SIGINT (Ctrl+C) or SIGTERM | `signal`, an `AbortSignal` |
 
 | Exit code | Meaning |
@@ -39,7 +40,7 @@ const pdf = await publish(job, {
 | 0 | Published |
 | 1 | Publishing failed, for example because of the browser, a missing file, a timeout or the disk |
 | 2 | Invalid command, job or finisher setup |
-| 3 | Strict mode refused the marking |
+| 3 | A policy refused the job |
 | 130, 143 | Stopped by SIGINT or SIGTERM |
 
 For file output, the command writes a temporary file beside the target and then renames it, so a failed write leaves any existing PDF unchanged. This does not guarantee the file survives a power failure. Standard output cannot be undone, so check the exit code before using it.
@@ -86,43 +87,72 @@ Only `document` and `target.type` are required. Unknown fields are errors, so a 
 | `style` | Sets CSS variables. `bodyFont` becomes `--body-font`, and your CSS decides how to use it. |
 | `scripts` | Runs scripts, in order. If one sets `window.publishReady` to a promise, printing waits for it. |
 | `page` | Sets CSS `@page` values: `size`, `orientation`, `margins`, `border` and `padding`. `numbers` adds "1 / 4". |
-| `markings` | Prints `classification` and `handling` at the top and bottom of every page. `color` is optional. |
+| `markings` | The text of the markings. By default, `classification` and `handling`. Styles are supplied separately. |
 | `target.date` | Replaces Chromium's PDF dates so that output can be reproduced. If omitted, the current time is used. |
 | `target.attachments` | Files to embed: `name`, `source`, and optional `mediaType` and `description`. Needs a finisher. |
 
-Files must be inside the job folder, and symbolic links cannot point outside it. Missing files and blocked page requests stop publishing. The tests confirm that fetches, frames, workers and WebSockets cannot reach a local server. This is **not a sandbox for untrusted documents or scripts**; other network routes, such as WebRTC, have not been tested. Chromium's own sandbox stays on.
+Files must be in the job folder or supplied by name. For example, `--file house.css=/srv/shared/house.css` supplies the file that the job calls `house.css`. In the library, use `files`. Supply every file that a shared stylesheet loads, too. Supplied files are used before files with the same name in the job folder. Symbolic links in the job folder cannot point outside it. Missing files and blocked page requests stop publishing. The tests confirm that fetches, frames, workers and WebSockets cannot reach a local server. This is **not a sandbox for untrusted documents or scripts**; other network routes, such as WebRTC, have not been tested. Chromium's own sandbox stays on.
 
-## Strict markings
+## Policies and markings
 
-This convenience check helps prevent accidental use of the wrong marking. It is not a security boundary, because anyone who controls the environment or code can change it.
+A policy is an optional function that can refuse a job before the browser starts. It throws an error or returns `false` to refuse the job. It receives a copy of the job, so it cannot change it. Any error refuses the job.
+
+```js
+export default (job) => { if (!job.markings) throw new Error('A marking is required.') }
+```
+
+Use `--policy module.js` to add one to the command, and repeat it to add more. In the library, pass `policies`. This replaces the default policy, so include `environmentPolicy()` in the list to keep it.
+
+The included **environment policy** gives administrators an optional way to limit markings to those that suit the environment. It helps prevent mistakes but is not a security boundary, because anyone who controls the environment or calling code can change it. The command always includes it, but it does nothing until it is turned on:
 
 ```sh
 export STRICT_MARKINGS=1
-export CLASSIFICATION="OFFICIAL|SECRET"
+export CLASSIFICATION="OFFICIAL"
 export DLM="Example handling text"
 ```
 
-Turn it on with `STRICT_MARKINGS`, `--strict` or `strict: true`. Neither the job nor `strict: false` can turn off `STRICT_MARKINGS`. Library callers can replace the environment by passing `env`.
+You can also turn it on with `--strict`, or with `environmentPolicy({ strict: true })` in the library. Neither a job nor `strict: false` can turn off `STRICT_MARKINGS`.
 
 - A classification is required and must exactly match a value in `CLASSIFICATION`.
 - A handling marking (DLM) is optional. If present, it must exactly match a value in `DLM`.
-- Separate values with `|`. An unset variable allows nothing. There is no ranking, so allowing `SECRET` does not allow `OFFICIAL`.
+- Separate values with `|`. An unset variable allows nothing, and there is no ranking.
 
-The check runs before the browser starts, in the same function that creates the marking text. It covers only the job's `markings`. It cannot detect "SECRET" written in the document, or changes made by finishers.
+Policies check the job. They do not check text in the document or changes made by finishers.
 
-Chromium draws the markings above the document, so in testing a full-page overlay did not hide them. It **does not reserve space** for them. Marked jobs must therefore set `page.margins` to at least 15 mm at the top and bottom, and each marking is limited to 80 characters. These margins override ordinary document CSS. More specific `!important` page rules can still replace them, and very narrow pages may wrap long markings, so check those layouts.
+### Marking styles
 
-## Pagination
+Markings are printed in Chromium's header and footer, above the document. The included module prints `classification` and `handling`. By default, it needs `page.margins` of at least 15 mm at the top and bottom, and allows up to 80 characters for each marking. These defaults do not claim to meet any marking standard.
 
-| Approach | Result |
-| --- | --- |
-| Chromium `@page` | Page margins, margin boxes (such as `@bottom-right`) and page counters. Chromium has supported margin boxes since [version 131](https://developer.chrome.com/blog/print-margins). Start here. |
-| [paged.js](https://pagedjs.org) | Optional, for layouts Chromium cannot handle or that need page elements in the DOM. See `examples/pagedjs`. |
-| `position: fixed` headers | Avoid these: they repeat on each page without reserving space, so they can cover content. |
+To change the styles, use `--markings style.js`. Set `space` to the number of millimetres your styles need at the top and bottom:
 
-To use paged.js, put its `paged.polyfill.js` in the job folder and set `"scripts": ["before.js", "paged.polyfill.js", "after.js"]`. The core contains no paged.js code.
+```js
+export default { css: '.markings { font: 14px serif } .classification { color: red }', space: 20, maxLength: 60 }
+```
 
-The publisher does not choose a page size by locale. The caller chooses, for example A4 for Australia or Letter for the US. Chromium accepts standard CSS names and dimensions such as `210mm 297mm`. paged.js has more named sizes, including A0 to A10, but no locale setting was found in version 0.4.3.
+In the library, use `markings: createMarkings({ css, space, maxLength })`. To replace the module, supply a function that receives `job.markings`. It must return `{ header, footer, top, bottom }`, or `null` if the job has no markings. `header` and `footer` are HTML. `top` and `bottom` are the space they need in millimetres. Sheetfed reserves this space but does not measure the markings. Very specific `!important` page rules can still override the margins, so check the result.
+
+## Content check
+
+Before printing, Sheetfed looks for content that could be lost, covered or hard to read. **If it finds any, it lists the problems and does not create a PDF.** For example:
+
+```text
+Some content could be lost or hard to read:
+  <td> "Long value" is too wide for the page, or is off its edge
+```
+
+It finds problems such as wide tables, long words, boxes that hide text, covered or overlapping text, fixed headers and closed `details`. It also refuses content that is too wide even when Chromium could shrink the whole document to fit. It works with or without a layout script.
+
+To fix wide content, let it wrap (for example, with `overflow-wrap: anywhere` or `white-space: pre-wrap`), use fewer columns, or put it on a landscape page. If hiding something is intentional, add `data-sheetfed-allow-hidden` to that element. This skips the check for everything inside it, so use it carefully.
+
+This is a guard rail, **not a guarantee**. See [decision 0019](docs/decisions/0019-content-check.md) for its limits.
+
+## Page layout
+
+Use Chromium's CSS `@page` support for margins, headers, footers and page numbers. It has supported content in page margins, such as `@bottom-right`, since [version 131](https://developer.chrome.com/blog/print-margins). Put page headers in margin boxes, because `position: fixed` headers can cover content.
+
+Scripts can change the layout before printing. For example, to use [paged.js](https://pagedjs.org), put its `paged.polyfill.js` and the files from `examples/pagedjs` in the job folder. Set `"scripts": ["before.js", "paged.polyfill.js", "after.js"]`. paged.js does not prevent lost text by itself, and can repeat rows when a table's `<tfoot>` comes before them. See [decision 0005](docs/decisions/0005-pagination.md).
+
+Choose the page size in the job, using a standard CSS name such as `A4` or `Letter`, or dimensions such as `210mm 297mm`.
 
 ## Finishers
 
@@ -134,7 +164,7 @@ Finishers are supplied tools that change the PDF after Chromium prints it. Chrom
 
 A job with attachments is refused unless a finisher says it handles `attachments`. The publisher checks only that each finisher returns something that looks like a PDF. The finisher must check its own result.
 
-Finishers are code, so a job file cannot name them. Pass them to the library, or use `--finish module.js` with the finisher as the module's default export. Repeat the option to add more.
+Finishers and policies are code, so a job file cannot name them. Pass them to the library, or use `--finish module.js` with the finisher as the module's default export. Repeat the option to add more.
 
 - `examples/finishers/attachments.js` exports a function that takes `PDFDocument` from pdf-lib.
 - `examples/finishers/command.js` exports `external`, which wraps any command-line PDF tool.
@@ -168,9 +198,7 @@ Run the tests on each browser you support, because these are different programs:
 - `chromium --headless` is the full browser without a visible window ("new" headless mode).
 - `chromium-headless-shell`, or `chrome-headless-shell` from Google, is the smaller "old" headless mode. It has been [separate from Chrome since version 132](https://developer.chrome.com/blog/removing-headless-old-from-chrome).
 
-There are 20 tests. The seven in `cli.test.js` run the real command, and most of them start a browser. They cover exit codes, output, finishers, failed writes and signals.
-
-Of the 13 in `publish.test.js`, four do not need a real browser. Three check job rules or strict markings, and one uses a fake connection. The other nine launch `BROWSER`. One of them also checks the error for a browser that does not exist. The tests do not cover real paged.js, pdf-lib or Ghostscript; those were checked by hand with the full browser.
+The tests cover the command, library, content check and page layout. The layout tests read the finished PDFs and look for missing, repeated, hidden or overlapping text. They also include deliberate mistakes to check that these problems can be found. paged.js, pdf-lib and Ghostscript are not in the automated tests and were only checked by hand.
 
 ## Develop, build and release
 

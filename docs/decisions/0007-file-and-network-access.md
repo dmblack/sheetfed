@@ -1,11 +1,13 @@
-# 0007: Load only files from the job folder
+# 0007: Load files only from the job folder or the caller
 
-- **Status:** Implemented
+- **Status:** Accepted (file sources); Implemented (details)
 - **Date:** 2026-12-01
 
 ## Decision
 
-Page requests are answered from the job folder or refused. Symbolic links cannot lead outside that folder. Missing files and refused requests stop publishing. The included launcher also uses a dead proxy to block traffic that request interception does not handle.
+Files must be in the job's own folder or supplied by the caller by name. All other page requests are refused. Symbolic links in the job folder cannot lead outside it.
+
+The library takes supplied files as `files`, using paths or contents. The command uses `--file name=path`. A supplied file is used instead of one with the same name in the job folder. A job file cannot choose files outside its folder, and there is no shared folder setting. Missing files and refused requests stop publishing. The included launcher also uses a dead proxy to block traffic that request interception does not handle.
 
 ## Evidence
 
@@ -13,4 +15,5 @@ The tests try a fetch, worker, WebSocket and frame. None reached a local server 
 
 ## Consequences
 
-Documents and scripts must be trusted. This is not a sandbox for untrusted content. Other network routes, such as WebRTC, have not been tested, so production systems should also block network access from outside the browser.
+- Shared fonts and styles must each be supplied by name, including any files that a stylesheet loads.
+- Documents and scripts must be trusted. This is not a sandbox for untrusted content. Other network routes, such as WebRTC, have not been tested, so production systems should also block network access from outside the browser.

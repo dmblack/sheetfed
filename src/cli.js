@@ -4,20 +4,25 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import manifest from '../package.json' with { type: 'json' }
 import { chromium } from './chromium.js'
-import { JobError, MarkingError, publish } from './publish.js'
+import { createMarkings, environmentPolicy, JobError, PolicyError, publish } from './publish.js'
+
+// The build replaces SHEETFED_VERSION with the Git tag or commit.
+const VERSION = typeof SHEETFED_VERSION === 'undefined' ? 'development' : SHEETFED_VERSION
 
 const HELP = `Usage: sheetfed <job.json> <output.pdf> --browser <path> [options]
 
 Use - as the output to write the PDF to standard output. Messages go to standard error.
 
-  --browser <path>   Chromium or chromium-headless-shell
-  --finish <module>  Add a finisher. Repeat to add more; they run in order.
-  --strict           Only allow markings listed in CLASSIFICATION and DLM
+  --browser <path>      Chromium or chromium-headless-shell
+  --file <name>=<path>  Supply a file from outside the job folder. Repeat to add more.
+  --markings <module>   Replace the markings with a function, or restyle them with { css, space, maxLength }
+  --policy <module>     Add a policy that can refuse the job. Repeat to add more.
+  --finish <module>     Add a finisher. Repeat to add more; they run in order.
+  --strict              Only allow markings listed in CLASSIFICATION and DLM
   --help, --version
 
-Exit codes: 0 published, 1 failed, 2 invalid command or job, 3 marking refused,
+Exit codes: 0 published, 1 failed, 2 invalid command or job, 3 refused by a policy,
 130 or 143 stopped by SIGINT or SIGTERM`
 
 class UsageError extends Error {}
@@ -39,7 +44,10 @@ function readArguments() {
       allowPositionals: true,
       options: {
         browser: { type: 'string' },
+        file: { type: 'string', multiple: true, default: [] },
         finish: { type: 'string', multiple: true, default: [] },
+        markings: { type: 'string' },
+        policy: { type: 'string', multiple: true, default: [] },
         strict: { type: 'boolean' },
         help: { type: 'boolean' },
         version: { type: 'boolean' }
@@ -58,14 +66,45 @@ async function readJob(file) {
   }
 }
 
-// Finishers are code, so they come from the command line and never from the job file.
+// Finishers and policies are code, so they come from the command line and never from the job file.
 // require() also works in the compiled binary, where import() cannot load outside files.
-function loadFinisher(file) {
+function load(file) {
   const path = resolve(file)
   const module = createRequire(path)(path)
-  const finisher = module.default ?? module
+  return module.default ?? module
+}
+
+function loadFinisher(file) {
+  const finisher = load(file)
   if (typeof finisher.run !== 'function') throw new UsageError(`${file} does not export a finisher.`)
   return finisher
+}
+
+function loadPolicy(file) {
+  const policy = load(file)
+  if (typeof policy !== 'function') throw new UsageError(`${file} does not export a policy function.`)
+  return policy
+}
+
+function loadMarkings(file) {
+  const markings = load(file)
+  if (typeof markings === 'function') return markings
+  try {
+    return createMarkings(markings)
+  } catch (error) {
+    throw new UsageError(`${file}: ${error.message}`)
+  }
+}
+
+function readFiles(values) {
+  const files = new Map()
+  for (const value of values) {
+    const [, name, path] = /^([^=]+)=(.+)$/s.exec(value) ?? []
+    if (!name) throw new UsageError(`--file must look like name=path: ${value}`)
+    if (files.has(name)) throw new UsageError(`--file was given twice for ${name}.`)
+    files.set(name, path)
+  }
+  return Object.fromEntries(files)
 }
 
 // Write beside the target, then rename, so that a failed write never damages an existing PDF.
@@ -85,14 +124,17 @@ async function save(output, pdf) {
 async function main() {
   const { values, positionals } = readArguments()
   if (values.help) return console.log(HELP)
-  if (values.version) return console.log(manifest.version)
+  if (values.version) return console.log(VERSION)
   if (positionals.length !== 2 || !values.browser) throw new UsageError(HELP)
 
   const [jobFile, output] = positionals
   const pdf = await publish(await readJob(jobFile), {
     browser: chromium(values.browser),
     root: dirname(jobFile),
-    strict: values.strict,
+    files: readFiles(values.file),
+    markings: values.markings ? loadMarkings(values.markings) : undefined,
+    // Added policies cannot replace the environment policy here.
+    policies: [environmentPolicy({ strict: values.strict }), ...values.policy.map(loadPolicy)],
     finishers: values.finish.map(loadFinisher),
     signal: stop.signal
   })
@@ -103,6 +145,6 @@ main().catch((error) => {
   console.error(stoppedBy ? `Stopped by ${stoppedBy}.` : error.message)
   if (stoppedBy) process.exitCode = SIGNALS[stoppedBy]
   else if (error instanceof UsageError || error instanceof JobError) process.exitCode = 2
-  else if (error instanceof MarkingError) process.exitCode = 3
+  else if (error instanceof PolicyError) process.exitCode = 3
   else process.exitCode = 1
 })

@@ -1,18 +1,18 @@
 {
   "name": "sheetfed",
-  "version": "0.0.0",
   "license": "MIT",
   "private": true,
   "type": "module",
   "exports": {
     ".": "./src/publish.js",
-    "./chromium": "./src/chromium.js"
+    "./chromium": "./src/chromium.js",
+    "./markings": "./src/markings/markings.js"
   },
   "bin": {
     "sheetfed": "src/cli.js"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=26"
   },
   "scripts": {
     "test": "node --test",

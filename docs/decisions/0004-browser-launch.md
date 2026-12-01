@@ -1,6 +1,6 @@
 # 0004: Start Chromium with a private pipe, temporary profile and sandbox
 
-- **Status:** Implemented
+- **Status:** Accepted
 - **Date:** 2026-12-01
 
 ## Decision

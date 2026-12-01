@@ -1,6 +1,6 @@
 # 0010: Write in plain JavaScript and release a Node binary
 
-- **Status:** Implemented
+- **Status:** Accepted
 - **Date:** 2026-12-01
 
 ## Decision

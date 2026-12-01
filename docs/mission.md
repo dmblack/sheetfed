@@ -33,4 +33,4 @@ A feature belongs in the core only if the answer to all three questions is yes:
 
 If any answer is no, leave it to the caller or a supplied tool. Any exception needs a decision record that explains why.
 
-**Strict markings are the only agreed exception.** A caller could check markings first, but having the check where the marking text is created was an explicit project requirement. It has no built-in marking scheme. It does not set a precedent for other compliance features. See [decision 0006](decisions/0006-markings-and-strict-mode.md).
+**The included environment policy is the only agreed exception.** It helps administrators ensure that Sheetfed is used in line with its environment. It is optional, separate from the core, and can be replaced by library callers. The core only runs the policies it is given and does not know their rules. This exception does not set a precedent for other compliance features. See [decision 0017](decisions/0017-pluggable-policies.md).

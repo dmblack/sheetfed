@@ -58,7 +58,9 @@ test('help and version go to standard output', async () => {
   const help = await run(['--help'])
   assert.deepEqual([help.code, help.err], [0, ''])
   assert.match(help.out.toString(), /Exit codes/)
-  assert.match((await run(['--version'])).out.toString(), /^\d+\.\d+\.\d+\n$/)
+  const version = (await run(['--version'])).out.toString()
+  if (process.env.SHEETFED) assert.match(version, /^\S+\n$/)
+  else assert.equal(version, 'development\n')
 })
 
 test('"-" writes only the PDF to standard output', async () => {
@@ -78,6 +80,45 @@ test('loads ES module and CommonJS finishers, and their own dependencies', async
   assert.equal(code, 0, err)
   assert.match(readFileSync(path('finished.pdf'), 'latin1'), /%esm\n%cjs\n$/)
   assert.equal((await run([...args, '--finish', path('empty.mjs')])).code, 2)
+})
+
+test('supplies files by name and adds policies to the environment policy', async () => {
+  const shared = mkdtempSync(join(tmpdir(), 'sheetfed-cli-shared-'))
+  try {
+    writeFileSync(join(shared, 'a=b.css'), 'p::after { content: "SHARED" }')
+    const args = [job({ styles: ['house.css'] }), '-', '--browser', browser]
+    const file = `house.css=${join(shared, 'a=b.css')}`
+    assert.equal((await run(args)).code, 1)
+    assert.equal((await run([...args, '--file', file])).code, 0)
+    assert.equal((await run([...args, '--file', 'house.css'])).code, 2)
+    assert.equal((await run([...args, '--file', file, '--file', file])).code, 2)
+    assert.equal((await run([...args, '--file', `../house.css=${shared}`])).code, 2)
+
+    writeFileSync(path('allow.mjs'), 'export default () => {}')
+    writeFileSync(path('refuse.cjs'), 'module.exports = () => { throw new Error("refused here") }')
+    writeFileSync(path('notpolicy.mjs'), 'export default {}')
+    const policy = (name) => ['--file', file, '--policy', path(name)]
+    const refused = await run([...args, ...policy('refuse.cjs')])
+    assert.deepEqual([refused.code, refused.err], [3, 'refused here\n'])
+    assert.equal((await run([...args, ...policy('allow.mjs')])).code, 0)
+    assert.equal((await run([...args, ...policy('allow.mjs')], { STRICT_MARKINGS: '1' })).code, 3)
+    assert.equal((await run([...args, ...policy('notpolicy.mjs')])).code, 2)
+  } finally {
+    rmSync(shared, { recursive: true, force: true })
+  }
+})
+
+test('restyles or replaces markings with a module', async () => {
+  const marked = { markings: { classification: 'A' }, page: { margins: '20mm' } }
+  const args = (name) => [job(marked), '-', '--browser', browser, '--markings', path(name)]
+  writeFileSync(path('style.mjs'), 'export default { css: ".markings { color: green }", space: 20 }')
+  writeFileSync(path('tall.mjs'), 'export default { space: 21 }')
+  writeFileSync(path('badstyle.mjs'), 'export default { space: "tall" }')
+  writeFileSync(path('own.cjs'), 'module.exports = () => ({ header: "", footer: "", top: 0, bottom: 0 })')
+  assert.equal((await run(args('style.mjs'))).code, 0)
+  assert.equal((await run(args('own.cjs'))).code, 0)
+  assert.match((await run(args('tall.mjs'))).err, /at least 21mm/)
+  assert.equal((await run(args('badstyle.mjs'))).code, 2)
 })
 
 test('a failed save keeps the existing PDF', { skip: process.platform === 'win32' }, async () => {

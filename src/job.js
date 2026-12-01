@@ -1,22 +1,21 @@
 import { readFile, realpath } from 'node:fs/promises'
-import { resolve, sep } from 'node:path'
+import { posix, resolve, sep } from 'node:path'
 
 /** The job itself is wrong. Retrying it unchanged will not help. */
 export class JobError extends Error {}
 
 const PAGE_VALUE = /^[\w.#%(), -]+$/
-const MARKING = /^(?=.*\S)[^\p{Cc}]{1,80}$/u // One line each, so the bands fit in BAND_MM.
-const BAND_MM = 15
 const UNITS = { mm: 1, cm: 10, in: 25.4, pt: 25.4 / 72, px: 25.4 / 96 }
 
-function requireBandSpace(margins = '') {
+/** Chromium prints markings without reserving space, so the page margins must leave room for them. */
+export function requireSpace({ margins = '' } = {}, { top: needTop, bottom: needBottom }) {
   const sizes = margins.trim().split(/\s+/).map((value) => {
     const [, number, unit] = /^(\d+(?:\.\d+)?)(mm|cm|in|pt|px)$/.exec(value) ?? []
     return number * UNITS[unit]
   })
   const [top, , bottom = top] = sizes
-  if (sizes.length > 4 || sizes.some(Number.isNaN) || top < BAND_MM || bottom < BAND_MM) {
-    throw new JobError(`Markings need page.margins with at least ${BAND_MM}mm at the top and bottom.`)
+  if (sizes.length > 4 || sizes.some(Number.isNaN) || top < needTop || bottom < needBottom) {
+    throw new JobError(`Markings need page.margins with at least ${needTop}mm at the top and ${needBottom}mm at the bottom.`)
   }
 }
 
@@ -62,11 +61,7 @@ export function validate(job) {
   for (const name of ['size', 'margins', 'border', 'padding']) text(job.page?.[name], `page.${name}`, PAGE_VALUE)
   text(job.page?.orientation, 'page.orientation', /^(portrait|landscape)$/)
   if (![undefined, true, false].includes(job.page?.numbers)) throw new JobError('Invalid page.numbers.')
-  only(job.markings, 'markings', 'classification', 'handling', 'color')
-  text(job.markings?.classification, 'markings.classification', MARKING)
-  text(job.markings?.handling, 'markings.handling', MARKING)
-  text(job.markings?.color, 'markings.color', /^#[0-9a-fA-F]{6}$/)
-  if (job.markings?.classification || job.markings?.handling) requireBandSpace(job.page?.margins)
+  only(job.markings, 'markings', ...Object.keys(job.markings ?? {})) // The marking function checks the fields.
   only(job.target, 'target', 'type', 'date', 'attachments')
   if (job.target?.type !== 'pdf') throw new JobError('target.type must be "pdf".')
   if (job.target.date !== undefined) {
@@ -88,11 +83,26 @@ export function validate(job) {
   }
 }
 
-/** Returns a reader that can only open files inside root, including when they are symbolic links. */
-export async function reader(root) {
+/**
+ * Returns a reader for files in root, plus any supplied by name. A supplied file is a path (string) or
+ * its contents (Uint8Array), and is used instead of a file with the same name in root.
+ * Files in root cannot be outside it, even when they are symbolic links.
+ */
+export async function reader(root, files = {}) {
+  const supplied = new Map(Object.entries(files))
+  for (const [name, source] of supplied) {
+    if (!name || name.startsWith('/') || name.includes('\\') || posix.normalize(name) !== name || /^\.\.?(\/|$)/.test(name)) {
+      throw new JobError(`Invalid name for a supplied file: ${name}`)
+    }
+    if (typeof source !== 'string' && !(source instanceof Uint8Array)) {
+      throw new JobError(`Supplied file ${name} must be a path or a Uint8Array.`)
+    }
+  }
   const base = await realpath(root)
   const prefix = base.endsWith(sep) ? base : base + sep
   return async (path) => {
+    const source = supplied.get(posix.normalize(path))
+    if (source !== undefined) return typeof source === 'string' ? readFile(source) : Buffer.from(source)
     const file = await realpath(resolve(base, path))
     if (!file.startsWith(prefix)) throw new Error(`Outside the job folder: ${path}`)
     return readFile(file)

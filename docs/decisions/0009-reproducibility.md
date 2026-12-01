@@ -1,6 +1,6 @@
-# 0009: Promise reproducible output only for a tested setup
+# 0009: Support reproducible output without guaranteeing it
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
 
 ## Context
@@ -11,13 +11,15 @@ Skia, Chromium's PDF library, says its [threaded and PDF/A modes](https://github
 
 ## Decision
 
-| Level | Scope | Status |
-| --- | --- | --- |
-| Same content | Every job | Input checks only; the finished PDF is not checked |
-| Same layout, within a set tolerance | Tested setups, especially for Chromium updates | Not built |
-| Same bytes | One fixed setup | Repeat runs are tested on one machine |
+**Do not guarantee identical output.** Make it as achievable as possible, and be open about how:
 
-`target.date` replaces the times Chromium adds. It may not be possible to recreate a PDF later. How published documents are kept is outside Sheetfed's [scope](../mission.md).
+- `target.date` replaces the times Chromium adds.
+- Automated tests compare repeat runs on the same machine.
+- The tests, design decisions, evidence and known limits are public.
+
+Sheetfed checks the laid-out document for content that could be lost [before printing](0019-content-check.md). It does not check finished PDFs or compare page layout between versions. Separate tools can do both, so they do not pass the [mission's](../mission.md) second question. Tests of Sheetfed itself can still inspect PDFs.
+
+It may not be possible to recreate a PDF later. How published documents are kept is outside Sheetfed's scope.
 
 ## Evidence
 

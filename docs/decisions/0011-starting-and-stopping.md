@@ -1,12 +1,12 @@
 # 0011: Define clear results, errors and stop behaviour
 
-- **Status:** Implemented
+- **Status:** Accepted
 - **Date:** 2026-12-01
 
 ## Decision
 
-- The command uses exit codes 0 (published), 1 (failed), 2 (invalid command, job or finisher setup), 3 (marking refused), and 130 or 143 (stopped by SIGINT or SIGTERM).
-- The library returns PDF bytes, uses `JobError` and `MarkingError`, and accepts an `AbortSignal`.
+- The command uses exit codes 0 (published), 1 (failed), 2 (invalid command, job or finisher setup), 3 (refused by a policy), and 130 or 143 (stopped by SIGINT or SIGTERM).
+- The library returns PDF bytes, uses `JobError` and `PolicyError`, and accepts an `AbortSignal`.
 - Unknown job fields are errors, so a misspelt `markings` cannot produce an unmarked PDF.
 - The command saves to a temporary file and then renames it. Messages go to standard error, so `-` can write only the PDF to standard output.
 - The first stop signal cleans up, and a second exits immediately.

@@ -1,8 +1,11 @@
 import { extname } from 'node:path'
-import { JobError, reader, validate } from './job.js'
-import { composeMarkings, MarkingError } from './markings.js'
+import { findLostContent } from './guard.js'
+import { JobError, reader, requireSpace, validate } from './job.js'
+import { environmentPolicy } from './markings/environment-policy.js'
+import { createMarkings } from './markings/markings.js'
+import { applyPolicies, PolicyError } from './policy.js'
 
-export { JobError, MarkingError }
+export { createMarkings, environmentPolicy, JobError, PolicyError }
 
 const ORIGIN = 'https://document.invalid'
 const TYPES = {
@@ -21,19 +24,23 @@ const url = (path) => `${ORIGIN}/${path.split('/').map(encodeURIComponent).join(
  *            send(method, params, sessionId) returns a promise. on(method, listener) receives event params.
  *            close() ends the browser, rejects unfinished calls and resolves when cleanup is done.
  * root       Folder that every path in the job is relative to and confined to.
+ * files      Other files to supply, by the name the job uses: { 'house.css': path or Uint8Array }.
+ * markings   Function that turns job.markings into { header, footer, top, bottom }, or null for none.
+ *            header and footer are HTML. top and bottom are the space they need, in millimetres.
+ * policies   Functions that can refuse the job. Replaces the default, the optional environment policy.
  * finishers  [{ name, handles, run(pdf, job, read, signal) }], run in order on the printed PDF.
  * signal     Optional AbortSignal that stops the job and still closes the browser.
- * strict     Turns strict markings on. STRICT_MARKINGS in env can also turn it on; neither turns it off.
  */
-export async function publish(input, { browser, root, finishers = [], env = process.env, strict = false, timeout = 120_000, signal }) {
+export async function publish(input, { browser, root, files, markings = createMarkings(), policies = [environmentPolicy()], finishers = [], timeout = 120_000, signal }) {
   if (typeof browser !== 'function' || !root) throw new Error('A browser function and a root folder are required.')
   const job = structuredClone(input)
   validate(job)
-  const band = composeMarkings(job.markings, env, strict)
+  await applyPolicies(policies, job)
+  const bands = composeMarkings(markings, job)
   requireFinishers(job.target, finishers)
-  const read = await reader(root)
+  const read = await reader(root, files)
 
-  let pdf = await print(job, { browser, read, band, timeout, signal })
+  let pdf = await print(job, { browser, read, bands, timeout, signal })
   if (job.target.date) pdf = setDates(pdf, job.target.date)
   for (const { name, run } of finishers) {
     pdf = Buffer.from(await run(pdf, structuredClone(job), read, signal))
@@ -41,6 +48,23 @@ export async function publish(input, { browser, root, finishers = [], env = proc
     if (!pdf.subarray(0, 5).equals(Buffer.from('%PDF-'))) throw new Error(`Finisher "${name}" did not return a PDF.`)
   }
   return pdf
+}
+
+function composeMarkings(markings, job) {
+  let bands
+  try {
+    bands = markings(structuredClone(job.markings))
+  } catch (error) {
+    throw new JobError(error.message, { cause: error })
+  }
+  // Never silently leave out requested markings, or print them without reserving space.
+  if (bands === null && !Object.keys(job.markings ?? {}).length) return null
+  const { header, footer, top, bottom } = bands ?? {}
+  if (![header, footer].every((html) => typeof html === 'string') || ![top, bottom].every((space) => space >= 0)) {
+    throw new JobError('The marking function did not return header, footer, top and bottom.')
+  }
+  requireSpace(job.page, bands)
+  return { header, footer }
 }
 
 // Chromium cannot add attachments. Refuse the job rather than silently leave them out.
@@ -51,7 +75,7 @@ function requireFinishers({ attachments = [] }, finishers) {
 }
 
 // The time limit is here so that it applies to any supplied browser, once it has connected.
-async function print(job, { browser, read, band, timeout, signal }) {
+async function print(job, { browser, read, bands, timeout, signal }) {
   signal?.throwIfAborted()
   const connection = await browser()
   let timer
@@ -63,7 +87,7 @@ async function print(job, { browser, read, band, timeout, signal }) {
   })
   try {
     signal?.throwIfAborted() // It may have been stopped while the browser was connecting.
-    return await Promise.race([render(job, connection, read, band), stopped])
+    return await Promise.race([render(job, connection, read, bands), stopped])
   } finally {
     clearTimeout(timer)
     signal?.removeEventListener('abort', abort)
@@ -71,7 +95,7 @@ async function print(job, { browser, read, band, timeout, signal }) {
   }
 }
 
-async function render(job, { send, on }, read, band) {
+async function render(job, { send, on }, read, bands) {
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
   const page = (method, params) => send(method, params, sessionId)
@@ -121,20 +145,27 @@ async function render(job, { send, on }, read, band) {
     fonts: fonts.map((font) => ({ ...font, source: url(font.source) })),
     styles: styles.map(url),
     style,
-    pageCss: pageCss(job.page, band)
+    pageCss: pageCss(job.page, bands)
   })})`)
   for (const path of scripts) await evaluate(`${await read(path)}\n;undefined`)
   await evaluate('Promise.resolve(window.publishReady).then(() => document.fonts.ready).then(() => undefined)')
   check()
+
+  const lost = await findLostContent(page, evaluate)
+  check()
+  if (lost.length) {
+    const more = lost.length > 10 ? `\n  and ${lost.length - 10} more` : ''
+    throw new JobError(`Some content could be lost or hard to read:\n  ${lost.slice(0, 10).join('\n  ')}${more}`)
+  }
 
   const { data } = await page('Page.printToPDF', {
     printBackground: true,
     preferCSSPageSize: true,
     generateTaggedPDF: true,
     generateDocumentOutline: true,
-    displayHeaderFooter: Boolean(band),
-    headerTemplate: band ?? '',
-    footerTemplate: band ?? ''
+    displayHeaderFooter: Boolean(bands),
+    headerTemplate: bands?.header ?? '',
+    footerTemplate: bands?.footer ?? ''
   })
   check()
   return Buffer.from(data, 'base64')
@@ -164,10 +195,10 @@ async function prepare({ fonts, styles, style, pageCss }) {
 }
 
 // Chromium draws the bands without reserving space, so a marked job's margins override ordinary CSS.
-function pageCss({ size, orientation, margins, border, padding, numbers } = {}, band) {
+function pageCss({ size, orientation, margins, border, padding, numbers } = {}, bands) {
   const rules = [
     (size || orientation) && `size: ${[size, orientation].filter(Boolean).join(' ')};`,
-    margins && `margin: ${margins}${band ? ' !important' : ''};`,
+    margins && `margin: ${margins}${bands ? ' !important' : ''};`,
     border && `border: ${border};`,
     padding && `padding: ${padding};`,
     numbers && '@bottom-right { content: counter(page) " / " counter(pages); }'

@@ -7,8 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { chromium } from '../src/chromium.js'
-import { composeMarkings } from '../src/markings.js'
-import { publish } from '../src/publish.js'
+import { createMarkings, environmentPolicy, PolicyError, publish } from '../src/publish.js'
 
 const browser = chromium(process.env.BROWSER)
 let root
@@ -23,7 +22,7 @@ const job = (body, extra = {}, head) => {
   writeFileSync(join(root, 'document.html'), html(body, head))
   return { document: 'document.html', target: { type: 'pdf' }, ...extra }
 }
-const run = (input, options = {}) => publish(input, { browser, root, env: {}, ...options })
+const run = (input, options = {}) => publish(input, { browser, root, policies: [], ...options })
 const pages = (pdf) => execFileSync('pdftotext', ['-layout', '-', '-'], { input: pdf }).toString().split('\f').slice(0, -1)
 
 /** Counts red pixels in the top and bottom 8% of page one. Extracted text alone can be hidden. */
@@ -41,22 +40,94 @@ function redBands(pdf) {
   return [count(0, Math.floor(height * 0.08)), count(Math.floor(height * 0.92), height)]
 }
 
-test('strict markings', () => {
+test('the environment policy only limits markings when it is on', () => {
+  const check = (markings, env, strict) => environmentPolicy({ env, strict })({ markings })
   const env = { STRICT_MARKINGS: '1', CLASSIFICATION: 'OFFICIAL | SECRET', DLM: 'Legal' }
-  assert.match(composeMarkings({ classification: 'SECRET', handling: 'Legal' }, env), /SECRET.*Legal/)
-  assert.throws(() => composeMarkings({ classification: 'TOP SECRET' }, env), /not allowed by CLASSIFICATION/)
-  assert.throws(() => composeMarkings({ classification: 'secret' }, env), /not allowed/)
-  assert.throws(() => composeMarkings({ classification: 'SECRET', handling: 'Other' }, env), /not allowed by DLM/)
-  assert.throws(() => composeMarkings({}, env), /classification is required/)
-  assert.throws(() => composeMarkings({ classification: 'SECRET' }, {}, true), /not allowed/)
-  for (const on of ['true', 'yes', 'on']) assert.throws(() => composeMarkings({}, { STRICT_MARKINGS: on }, false))
-  for (const off of [undefined, '', '0', 'false']) assert.equal(composeMarkings({}, { STRICT_MARKINGS: off }), null)
-  assert.match(composeMarkings({ classification: '<img>' }, {}), /&#60;img&#62;/)
+  check({ classification: 'SECRET', handling: 'Legal' }, env)
+  check({ classification: 'OFFICIAL' }, env)
+  assert.throws(() => check({ classification: 'TOP SECRET' }, env), /not allowed by CLASSIFICATION/)
+  assert.throws(() => check({ classification: 'secret' }, env), /not allowed/)
+  assert.throws(() => check({ classification: 'SECRET', handling: 'Other' }, env), /not allowed by DLM/)
+  assert.throws(() => check(undefined, env), /classification is required/)
+  assert.throws(() => check({ classification: 'SECRET' }, {}, true), /not allowed/)
+  for (const on of ['true', 'yes', 'on']) assert.throws(() => check({}, { STRICT_MARKINGS: on }, false))
+  for (const off of [undefined, '', '0', 'false']) check({ classification: 'ANY' }, { STRICT_MARKINGS: off })
+})
+
+test('markings can be restyled or replaced, and must reserve their space', async () => {
+  const create = createMarkings({ css: '.markings { color: green }', space: 25, maxLength: 5 })
+  const made = create({ classification: '<img>' })
+  assert.match(made.header, /color: green.*&#60;img&#62;/)
+  assert.deepEqual([made.top, made.bottom], [25, 25])
+  assert.throws(() => create({ classification: 'TOO LONG' }), /up to 5 characters/)
+  assert.throws(() => create({ other: 'x' }), /Unknown field: markings\.other/)
+  assert.equal(create(undefined), null)
+  for (const options of [{ css: '</style><b>' }, { css: 1 }, { space: 0 }, { space: NaN }, { maxLength: 0 }]) {
+    assert.throws(() => createMarkings(options))
+  }
+
+  const input = job('<p>x', { page: { margins: '20mm' }, markings: { level: 'RED' } })
+  const custom = ({ level }) => ({ header: `<span style="font-size:10px">TOP-${level}</span>`, footer: '', top: 20, bottom: 0 })
+  assert.match(pages(await run(input, { markings: custom }))[0], /TOP-RED/)
+  await assert.rejects(run(input), /Unknown field: markings\.level/)
+  await assert.rejects(run(input, { markings: (value) => ({ ...custom(value), top: 21 }) }), /at least 21mm at the top/)
+  await assert.rejects(run(input, { markings: () => null }), /did not return/)
+  await assert.rejects(run(input, { markings: () => ({ header: 'x', footer: 'x' }) }), /did not return/)
+})
+
+test('any policy can refuse a job before the browser starts, but not change it', async () => {
+  const input = job('<p>x', { page: { margins: '20mm' }, markings: { classification: 'A' } })
+  const refuse = (policy, pattern) => assert.rejects(
+    run(input, { policies: [policy], browser: () => assert.fail('browser started') }),
+    (error) => error instanceof PolicyError && pattern.test(error.message))
+  await refuse(() => { throw new Error('no thanks') }, /no thanks/)
+  await refuse(async () => false, /refused/)
+  await refuse('not a function', /not a function/)
+  const [page] = pages(await run(input, { policies: [(copy) => { copy.markings.classification = 'CHANGED' }] }))
+  assert.match(page, /A/)
+  assert.doesNotMatch(page, /CHANGED/)
+})
+
+test('the environment policy is used by default', async () => {
+  const { STRICT_MARKINGS } = process.env
+  process.env.STRICT_MARKINGS = '1'
+  try {
+    await assert.rejects(publish(job('<p>'), { browser, root }), PolicyError)
+  } finally {
+    if (STRICT_MARKINGS === undefined) delete process.env.STRICT_MARKINGS
+    else process.env.STRICT_MARKINGS = STRICT_MARKINGS
+  }
+})
+
+test('files outside the job folder can only be supplied by name', async () => {
+  const outside = mkdtempSync(join(tmpdir(), 'sheetfed-shared-'))
+  try {
+    writeFileSync(join(outside, 'house.css'), '@import "more.css"; p::after { content: "FROM-PATH" }')
+    writeFileSync(join(root, 'local.css'), 'h1::after { content: "LOCAL" }')
+    const input = job('<h1></h1><p></p><div></div>', { styles: ['./shared/house.css', 'local.css'] })
+    await assert.rejects(run(input), /house\.css/)
+    const files = {
+      'shared/house.css': join(outside, 'house.css'),
+      'shared/more.css': Buffer.from('div::after { content: "FROM-BYTES" }'),
+      'local.css': Buffer.from('h1::after { content: "SUPPLIED" }')
+    }
+    const [page] = pages(await run(input, { files }))
+    for (const text of ['FROM-PATH', 'FROM-BYTES', 'SUPPLIED']) assert.match(page, new RegExp(text))
+    assert.doesNotMatch(page, /LOCAL/)
+    for (const name of ['/a', '../a', 'a/../b', './a', 'a\\b', '']) {
+      await assert.rejects(run(input, { files: { [name]: 'x' } }), /Invalid name/)
+    }
+    await assert.rejects(run(input, { files: { a: 1 } }), /must be a path or a Uint8Array/)
+  } finally {
+    rmSync(outside, { recursive: true, force: true })
+  }
 })
 
 test('a refused marking never starts the browser', async () => {
   const input = job('<p>x', { markings: { classification: 'SECRET' }, page: { margins: '20mm' } })
-  await assert.rejects(run(input, { strict: true, browser: () => assert.fail('browser started') }), /not allowed by CLASSIFICATION/)
+  await assert.rejects(run(input, {
+    policies: [environmentPolicy({ env: {}, strict: true })], browser: () => assert.fail('browser started')
+  }), /not allowed by CLASSIFICATION/)
 })
 
 test('prints markings, page numbers, page size and style values', async () => {
@@ -65,7 +136,9 @@ test('prints markings, page numbers, page size and style values', async () => {
     page: { size: 'A4', orientation: 'landscape', margins: '20mm', border: '1pt solid #000000', numbers: true },
     markings: { classification: 'SECRET', handling: 'Legal' }
   })
-  const pdf = await run(input, { strict: true, env: { CLASSIFICATION: 'SECRET', DLM: 'Legal' } })
+  const pdf = await run(input, {
+    policies: [environmentPolicy({ strict: true, env: { CLASSIFICATION: 'SECRET', DLM: 'Legal' } })]
+  })
   const result = pages(pdf)
   assert.equal(result.length, 2)
   result.forEach((page, index) => {
@@ -78,7 +151,7 @@ test('prints markings, page numbers, page size and style values', async () => {
 
 test('document CSS cannot cover or remove the markings', async () => {
   const head = '<style>@page{size:A4;margin:0!important;@top-center{content:"X"!important}} *{color:white!important}</style>'
-  const cover = '<div style="position:fixed;inset:0;background:white;z-index:2147483647"></div>'
+  const cover = '<div data-sheetfed-allow-hidden style="position:fixed;inset:0;background:white;z-index:2147483647"></div>'
   const marked = await run(job(`<p>x${cover}`, { markings: { classification: 'SECRET' }, page: { margins: '15mm' } }, head))
   const unmarked = await run(job(`<p>x${cover}`, {}, head))
   for (const red of redBands(marked)) assert.ok(red > 10, `only ${red} red pixels`)
@@ -202,7 +275,7 @@ test('any connection can be supplied, and it is always closed', async () => {
     send: async (method) => {
       if (method === stuck) return new Promise(() => {})
       if (method === 'Page.navigate') setImmediate(() => events.get('Page.loadEventFired')())
-      if (method === 'Runtime.evaluate') return { result: {} }
+      if (method === 'Runtime.evaluate') return { result: { value: [] } }
       if (method === 'Page.printToPDF') return { data: Buffer.from('%PDF-fake').toString('base64') }
       return {}
     }
@@ -214,10 +287,17 @@ test('any connection can be supplied, and it is always closed', async () => {
 })
 
 test('times out, reports a bad browser and cleans up', async () => {
-  const profiles = () => readdirSync(tmpdir()).filter((name) => /^sheetfed-(?!test-)/.test(name)).length
-  const start = profiles()
+  // A private temporary folder keeps profiles from other tests out of the count.
+  const temp = mkdtempSync(join(root, 'tmp-'))
+  const { TMPDIR } = process.env
+  process.env.TMPDIR = temp
+  after(() => { if (TMPDIR === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = TMPDIR })
+  const profiles = () => readdirSync(temp).filter((name) => name.startsWith('sheetfed-')).length
   writeFileSync(join(root, 'hang.js'), 'window.publishReady = new Promise(() => {})')
-  await assert.rejects(run(job('<p>', { scripts: ['hang.js'] }), { timeout: 4000 }), /timed out/)
+  const hanging = assert.rejects(run(job('<p>', { scripts: ['hang.js'] }), { timeout: 4000 }), /timed out/)
+  await new Promise((resolve) => setTimeout(resolve, 2000))
+  assert.equal(profiles(), 1) // Proves that this is the folder the profiles use.
+  await hanging
   await assert.rejects(run(job('<p>'), { browser: chromium('/does/not/exist') }), /Cannot start browser/)
-  assert.equal(profiles(), start)
+  assert.equal(profiles(), 0)
 })
