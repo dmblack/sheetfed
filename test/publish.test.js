@@ -138,23 +138,28 @@ test('applies supplied stylesheets and waits for scripts', async () => {
   await assert.rejects(run(job('<p>', { scripts: ['bad.js'] })), /layout broke/)
 })
 
-test('reads declared encodings and refuses text it cannot decode', async () => {
-  const write = (name, text, encoding = 'utf8') => writeFileSync(join(root, name), Buffer.from(text, encoding))
-  const publishText = async (head) => {
-    write('encoded.html', `${head}<title>T</title><p>Caf\u00e9 r\u00e9sum\u00e9</p>`, 'latin1')
-    return pages(await run({ document: 'encoded.html', target: { type: 'pdf' } }))[0]
-  }
-  const refuse = (head, reason) => assert.rejects(publishText(head), reason)
+const write = (name, text, encoding = 'utf8') => writeFileSync(join(root, name), Buffer.from(text, encoding))
+const publishText = async (head) => {
+  write('encoded.html', `${head}<title>T</title><p>Caf\u00e9 r\u00e9sum\u00e9</p>`, 'latin1')
+  return pages(await run({ document: 'encoded.html', target: { type: 'pdf' } }))[0]
+}
+const refuse = (head, reason) => assert.rejects(publishText(head), reason)
 
+test('reads the encoding an HTML file declares', async () => {
   assert.match(await publishText('<!doctype html><meta charset="iso-8859-1">'), /Café résumé/)
   assert.match(await publishText('<!doctype html><meta http-equiv="Content-Type" content="text/html; charset=windows-1252">'), /Café résumé/)
   assert.match(await publishText('<?xml version="1.0" encoding="ISO-8859-1"?><!doctype html>'), /Café résumé/)
+})
+
+test('refuses HTML it cannot decode', async () => {
   await refuse('<!doctype html>', /encoded\.html \(is not valid UTF-8 and does not declare another encoding/)
   await refuse('<!doctype html><!-- <meta charset="latin1"> -->', /is not valid UTF-8/)
   await refuse('<!doctype html><meta charset="utf-8">', /is not valid utf-8, the encoding it declares/)
   await refuse('<!doctype html><meta charset="iso-2022-kr">', /declares the encoding "iso-2022-kr", which is not supported/)
   await refuse('<?xml version="1.0" encoding="UTF-8"?><meta charset="latin1">', /declares two encodings/)
+})
 
+test('reads UTF-16 with a byte order mark, and refuses stylesheets and scripts that are not UTF-8', async () => {
   write('utf16.html', '\ufeff<!doctype html><title>T</title><p>Caf\u00e9 \u2713</p>', 'utf16le')
   assert.match(pages(await run({ document: 'utf16.html', target: { type: 'pdf' } }))[0], /Café ✓/)
   write('latin1.css', 'p::after { content: "caf\u00e9" }', 'latin1')

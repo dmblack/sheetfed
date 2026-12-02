@@ -140,16 +140,17 @@ for (const [name, source] of Object.entries(allowed)) {
 }
 
 // Prints each case to see where the text really starts, because Chromium does not always follow CSS order.
-test('uses page rules in the order that Chromium prints them', async () => {
-  const G = '@page { size: A4; margin: 20mm }'
-  const FIRST = '@page :first { margin: 70mm 60mm }'
-  const RIGHT = '@page :right { margin: 35mm 60mm }'
-  const IMPORTANT = '@page :first { margin: 70mm 60mm !important }'
-  const cases = [
-    [[G + FIRST], 70], [[FIRST + G], 70], [[G, FIRST], 70], [[FIRST, G], 20], [[G + FIRST + RIGHT], 70], [[G + RIGHT + FIRST], 70],
-    [[G + FIRST, RIGHT], 35], [[IMPORTANT, G], 70], [[FIRST, '@media print { @page { margin: 20mm } }'], 20], [[`@media screen { ${FIRST} }`, G], 20]
-  ]
-  for (const [sheets, expected] of cases) {
+const G = '@page { size: A4; margin: 20mm }'
+const FIRST = '@page :first { margin: 70mm 60mm }'
+const RIGHT = '@page :right { margin: 35mm 60mm }'
+const IMPORTANT = '@page :first { margin: 70mm 60mm !important }'
+const pageRuleOrders = [
+  [[G + FIRST], 70], [[FIRST + G], 70], [[G, FIRST], 70], [[FIRST, G], 20], [[G + FIRST + RIGHT], 70], [[G + RIGHT + FIRST], 70],
+  [[G + FIRST, RIGHT], 35], [[IMPORTANT, G], 70], [[FIRST, '@media print { @page { margin: 20mm } }'], 20], [[`@media screen { ${FIRST} }`, G], 20]
+]
+// One test for each order, so that a slow machine does not reach the time limit for a single test.
+for (const [sheets, expected] of pageRuleOrders) {
+  test(`uses page rules in the order that Chromium prints them: ${sheets.join(' | ')}`, async () => {
     const body = (content) => `${sheets.map((css) => `<style>${css}</style>`).join('')}${content}`
     const pdf = await check('', body('<p style="margin: 0">START</p>'), { page: undefined })
     const top = Number(/yMin="([\d.]+)"[^>]*>START/.exec(execFileSync('pdftotext', ['-bbox', '-', '-'], { input: pdf }).toString())[1])
@@ -158,8 +159,8 @@ test('uses page rules in the order that Chromium prints them', async () => {
     const wide = check('', body('<p style="width: 110mm; white-space: nowrap">START<span style="float: right">END</span></p>'), { page: undefined })
     if (expected === 20) await wide
     else await assert.rejects(wide, /too wide/, sheets.join(' | '))
-  }
-})
+  })
+}
 
 test('refuses page rules in layers', async () => {
   for (const css of ['@layer a { @page { margin: 9mm } }', '@layer a { @media print { @page :first { margin: 9mm } } }']) {
