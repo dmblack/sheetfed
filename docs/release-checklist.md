@@ -21,7 +21,8 @@ Complete every item before tagging a release candidate. An unticked item is unfi
 
 ## Publish
 
-- [ ] Release workflow built, reviewed and tested with a draft release
+- [x] Release workflow built and rehearsed locally
+- [ ] Release workflow reviewed, and tested on GitHub with a draft release
 - [ ] Binary includes its SHA-256 hash, our licence, the licences for Node and its bundled components, and an SBOM
 - [ ] Signed build provenance can be verified
 - [ ] The downloaded release, not a local build, has been tested on a clean machine

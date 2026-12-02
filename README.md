@@ -291,7 +291,7 @@ docker run --rm --init --network=none --shm-size=1g --cap-drop=ALL \
 
 The two `unconfined` options let Chromium start its own sandbox. They are for testing only; see [decision 0012](docs/decisions/0012-build-release-and-update.md).
 
-**Release (not set up yet):** from one commit, test the source and binary on each supported browser. Publish the binary with its SHA-256 hash, signature, licences (including Node's) and software bill of materials (SBOM).
+**Release:** see [building and releasing](docs/releasing.md) for how to build from source, check a download or make a release.
 
 **Run in production:** use one process and one browser per job, as an unprivileged user, with CPU, memory and overall time limits. Use a private temporary folder that is cleared if a process is killed. Retry code 1 only when the cause may be temporary; codes 2 and 3 need a change first.
 
