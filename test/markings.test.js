@@ -184,6 +184,17 @@ test('keeps long and tall markings away from the content', async () => {
   await assert.rejects(print('', '<p>text</p>', {}, { markings: createMarkings({ style: { 'font-size': '60pt' } }) }), /@top-center does not fit/)
 })
 
+test('centres markings in the top and bottom margins, away from the paper edge', async () => {
+  const pdf = await print('', '<p>text</p>')
+  const bbox = execFileSync('pdftotext', ['-bbox', '-', '-'], { input: pdf }).toString()
+  const marks = [...bbox.matchAll(/yMin="([\d.]+)".*?yMax="([\d.]+)">MARKED</g)].map(([, top, bottom]) => (+top + +bottom) / 2)
+  const margin = 20 / 25.4 * 72
+  const height = 297 / 25.4 * 72
+  assert.equal(marks.length, 2)
+  assert.ok(Math.abs(marks[0] - margin / 2) < 2, `top marking centre ${marks[0]}`)
+  assert.ok(Math.abs(marks[1] - (height - margin / 2)) < 2, `bottom marking centre ${marks[1]}`)
+})
+
 // Each word of content starts with the marking that must be on its page.
 async function printSections(css, body, usualMarking = 'LOW', annexMarking = 'HIGH') {
   const pdf = await print(`.annex { page: annex } ${css}`, body.replaceAll('USUAL', `${usualMarking}text`).replaceAll('ANNEX', `${annexMarking}text`), {

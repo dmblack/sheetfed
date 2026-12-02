@@ -31,3 +31,4 @@ Do not rewrite the decision in an accepted record. Add a new record that replace
 | [0019](0019-content-check.md) | Refuse to publish when content could be lost | Accepted (guard rails without guarantees); Implemented (details) |
 | [0020](0020-page-numbers-and-footnotes.md) | Add contents page numbers and footnotes | Accepted (requirement); Implemented (details) |
 | [0021](0021-missing-characters-and-unsupported-features.md) | Refuse missing characters and unsupported features | Accepted (missing characters); Implemented (unsupported features) |
+| [0022](0022-text-encodings-and-quirks-mode.md) | Read text encodings correctly and refuse quirks mode | Accepted (refuse rather than replace characters; refuse quirks mode unless allowed); Implemented (details) |

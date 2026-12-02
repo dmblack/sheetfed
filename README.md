@@ -82,6 +82,7 @@ Only `document` and `target.type` are required. Unknown fields are errors, so a 
 
 | Field | What it does |
 | --- | --- |
+| `allowQuirksMode` | Set to `true` to publish a document that would be laid out in quirks mode. See [Missing characters and unsupported features](#missing-characters-and-unsupported-features). |
 | `fonts` | Loads each font file before layout. Publishing stops if one fails. |
 | `styles` | Adds stylesheets, in order, after the document's own. |
 | `style` | Sets CSS variables. `bodyFont` becomes `--body-font`, and your CSS decides how to use it. |
@@ -204,6 +205,17 @@ Some characters are not in any available font, so they would not be readable (pa
 ```
 
 To fix this, supply a font that has the character.
+
+Text files must be decoded correctly before any font is used. HTML files can declare their encoding with a byte order mark, `<meta charset>` or an XML declaration, such as `ISO-8859-1` output from XSLT. Stylesheets and scripts can use a byte order mark. Anything else must be UTF-8. Sheetfed refuses a file that is not valid in its encoding, or that declares an encoding browsers do not support, rather than replacing characters:
+
+```text
+Could not load:
+  https://document.invalid/document.html (is not valid UTF-8 and does not declare another encoding. Save it as UTF-8.)
+```
+
+Sheetfed cannot tell when a file declares the wrong encoding but is still valid in it, for example UTF-8 text declared as `windows-1252`, which prints `CafÃ©`.
+
+A document without a doctype, or with an old one such as HTML 3.2, is laid out in **quirks mode**. This copies the mistakes of old browsers: tables do not use the page's font size, some spacing changes, and some invalid CSS is accepted. Sheetfed refuses it, because the layout is usually not what was intended. For XSLT, use `method="html" version="5"`, or add a doctype to XML output. To publish it anyway, set `"allowQuirksMode": true`. Limited quirks mode, used by HTML 4.01 and XHTML 1.0 Transitional doctypes, is allowed, because it only changes line heights around images in table cells. See [decision 0022](docs/decisions/0022-text-encodings-and-quirks-mode.md).
 
 Sheetfed also refuses print features that Chromium does not support, such as `target-counter()`, `string-set` and `float: footnote`, and suggests what to use instead. It does not remove them, because that could lose content. See [decision 0021](docs/decisions/0021-missing-characters-and-unsupported-features.md).
 

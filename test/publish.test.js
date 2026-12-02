@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { chromium } from '../src/chromium.js'
-import { environmentPolicy, PolicyError, publish } from '../src/publish.js'
+import { environmentPolicy, JobError, PolicyError, publish } from '../src/publish.js'
 
 const browser = chromium(process.env.BROWSER)
 let root
@@ -138,6 +138,47 @@ test('applies supplied stylesheets and waits for scripts', async () => {
   await assert.rejects(run(job('<p>', { scripts: ['bad.js'] })), /layout broke/)
 })
 
+test('reads declared encodings and refuses text it cannot decode', async () => {
+  const write = (name, text, encoding = 'utf8') => writeFileSync(join(root, name), Buffer.from(text, encoding))
+  const publishText = async (head) => {
+    write('encoded.html', `${head}<title>T</title><p>Caf\u00e9 r\u00e9sum\u00e9</p>`, 'latin1')
+    return pages(await run({ document: 'encoded.html', target: { type: 'pdf' } }))[0]
+  }
+  const refuse = (head, reason) => assert.rejects(publishText(head), reason)
+
+  assert.match(await publishText('<!doctype html><meta charset="iso-8859-1">'), /Café résumé/)
+  assert.match(await publishText('<!doctype html><meta http-equiv="Content-Type" content="text/html; charset=windows-1252">'), /Café résumé/)
+  assert.match(await publishText('<?xml version="1.0" encoding="ISO-8859-1"?><!doctype html>'), /Café résumé/)
+  await refuse('<!doctype html>', /encoded\.html \(is not valid UTF-8 and does not declare another encoding/)
+  await refuse('<!doctype html><!-- <meta charset="latin1"> -->', /is not valid UTF-8/)
+  await refuse('<!doctype html><meta charset="utf-8">', /is not valid utf-8, the encoding it declares/)
+  await refuse('<!doctype html><meta charset="iso-2022-kr">', /declares the encoding "iso-2022-kr", which is not supported/)
+  await refuse('<?xml version="1.0" encoding="UTF-8"?><meta charset="latin1">', /declares two encodings/)
+
+  write('utf16.html', '\ufeff<!doctype html><title>T</title><p>Caf\u00e9 \u2713</p>', 'utf16le')
+  assert.match(pages(await run({ document: 'utf16.html', target: { type: 'pdf' } }))[0], /Café ✓/)
+  write('latin1.css', 'p::after { content: "caf\u00e9" }', 'latin1')
+  await assert.rejects(run(job('<p>', { styles: ['latin1.css'] })), /latin1\.css \(is not valid UTF-8\. Save it as UTF-8/)
+  write('latin1.js', 'document.title = "caf\u00e9"', 'latin1')
+  await assert.rejects(run(job('<p>', { scripts: ['latin1.js'] })), /latin1\.js \(is not valid UTF-8\. Save it as UTF-8/)
+})
+
+test('refuses quirks mode unless the job allows it', async () => {
+  const publishWith = (start, extra) => {
+    writeFileSync(join(root, 'mode.html'), `${start}<meta charset="utf-8"><title>T</title><p id="mode"></p>
+      <script>document.getElementById('mode').textContent = document.compatMode</script>`)
+    return run({ document: 'mode.html', target: { type: 'pdf' }, ...extra })
+  }
+  const quirks = /mode\.html would be laid out in quirks mode \((.+)\)[^]*Start it with <!DOCTYPE html>, or set "allowQuirksMode": true/
+  await assert.rejects(publishWith(''), (error) => error instanceof JobError && quirks.exec(error.message)[1] === 'no doctype')
+  await assert.rejects(publishWith('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">'), /quirks mode \(<!DOCTYPE html PUBLIC "-\/\/W3C\/\/DTD HTML 3\.2 Final\/\/EN">\)/)
+  assert.match(pages(await publishWith('', { allowQuirksMode: true }))[0], /BackCompat/)
+  // Limited quirks mode only changes line heights around images in table cells.
+  const transitional = '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">'
+  assert.match(pages(await publishWith(transitional))[0], /CSS1Compat/)
+  await assert.rejects(publishWith('<!doctype html>', { allowQuirksMode: 'yes' }), /Invalid allowQuirksMode/)
+})
+
 test('missing, outside, remote and broken files stop publishing', async () => {
   symlinkSync('/etc/hostname', join(root, 'link.txt'))
   writeFileSync(join(root, 'bad.woff2'), 'not a font')
@@ -240,6 +281,26 @@ test('nothing in the document can change between the check and printing', async 
   const [page] = pages(await run(job('<p>ORIGINAL</p>', { scripts: ['late.js'], page: { size: 'A4', margins: '20mm' } })))
   assert.match(page, /ORIGINAL/)
   assert.doesNotMatch(page, /BEFOREPRINT|MEDIA|RESIZE|TIMER|xxx/)
+})
+
+test('turning scripts off does not change how the document looks', async () => {
+  const rule = (media, name) => `@media ${media} { p.${name}::after { content: "WRONG-${name}" } }`
+  const css = `${rule('(scripting: none)', 'a')} ${rule('not (scripting: enabled)', 'b')} ${rule('( scripting : initial-only )', 'c')}
+    @supports (color: red) { ${rule('tty, (scripting:none) and (min-width: 1px)', 'd')} }
+    @media print and (scripting) { p.e::after { content: "RIGHT-e" } } @media (scripting: enabled) { p.f::after { content: "RIGHT-f" } }`
+  writeFileSync(join(root, 'inner.css'), rule('(scripting: none)', 'g'))
+  writeFileSync(join(root, 'outer.css'), '@import "inner.css"; @import "late.css" (scripting: none);')
+  writeFileSync(join(root, 'late.css'), 'p.h::after { content: "WRONG-h" }')
+  const body = `<style>${css}</style><style media="(scripting: none)">p.i::after { content: "WRONG-i" }</style>
+    ${[...'abcdefghi'].map((name) => `<p class="${name}">${name}</p>`).join('')}
+    <noscript><p>WRONG-noscript</p></noscript><style>noscript { display: block !important }</style>
+    <div><template shadowrootmode="open"><style>${rule('(scripting: none)', 's')}</style><p class="s">s</p><noscript>WRONG-shadow</noscript></template></div>`
+  const [page] = pages(await run(job(body, { styles: ['outer.css'] })))
+  assert.doesNotMatch(page, /WRONG|<p>/)
+  assert.match(page, /RIGHT-e/)
+  assert.match(page, /RIGHT-f/)
+  // The original CSS is still checked for features that Chromium does not support.
+  await assert.rejects(run(job('<style>@media (scripting: none) { p { float: footnote } }</style><p>x</p>')), /float: footnote/)
 })
 
 test('the time limit covers policies, connecting and finishers', async () => {

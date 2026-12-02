@@ -86,12 +86,72 @@ function composeMarkings(markings, job) {
   return pages
 }
 
-// Resets each box first, so that styles from the document cannot change its marking.
+// Resets each box first, so that styles from the document cannot change its marking. The reset also removes
+// each box's usual alignment, so that is put back before the marking's own style.
 function markingCss(pages) {
   return Object.entries(pages).map(([name, boxes]) => `@page ${name} { ${Object.entries(boxes).map(([box, style]) => {
-    const all = { all: 'initial', ...style, '-webkit-text-fill-color': 'currentcolor', '-webkit-text-security': 'none' }
+    const all = { all: 'initial', ...boxAlignment(box), ...style, '-webkit-text-fill-color': 'currentcolor', '-webkit-text-security': 'none' }
     return `@${box} { ${Object.entries(all).map(([property, value]) => `${property}: ${value} !important;`).join(' ')} }`
   }).join(' ')} }`).join('\n')
+}
+
+// Quirks mode changes how tables, spacing and some CSS are laid out, usually because a doctype was left out.
+// Limited quirks mode is allowed, because it only changes line heights around images in table cells.
+async function refuseQuirksMode(job, evaluate) {
+  if (job.allowQuirksMode) return
+  const { mode, doctype } = await evaluate('({ mode: document.compatMode, doctype: document.doctype ? `<!DOCTYPE ${document.doctype.name}${document.doctype.publicId ? ` PUBLIC "${document.doctype.publicId}"` : ""}>` : "no doctype" })')
+  if (mode === 'BackCompat') {
+    throw new JobError(`${job.document} would be laid out in quirks mode (${doctype}), which changes how tables, spacing and some CSS are printed. ` +
+      'Start it with <!DOCTYPE html>, or set "allowQuirksMode": true in the job.')
+  }
+}
+
+/**
+ * Returns the Content-Type for a supplied file. Text must be decoded with the right encoding, or characters are
+ * silently replaced. A byte order mark, or an HTML file's declared encoding, is used. Otherwise text must be
+ * UTF-8. Bytes that are not valid in that encoding are refused rather than replaced.
+ */
+function textType(path, bytes) {
+  const extension = extname(path).toLowerCase()
+  const type = TYPES[extension]
+  if (!type?.endsWith('charset=utf-8')) return type
+  const head = Buffer.from(bytes.subarray(0, 1024)).toString('latin1')
+  const mark = [['\xef\xbb\xbf', 'utf-8'], ['\xfe\xff', 'utf-16be'], ['\xff\xfe', 'utf-16le']].find(([bom]) => head.startsWith(bom))?.[1]
+  const declared = !mark && extension === '.html' ? declaredEncoding(head) : undefined
+  let decoder
+  try {
+    decoder = new TextDecoder(mark ?? declared ?? 'utf-8', { fatal: true })
+  } catch {
+    throw new Error(`declares the encoding "${declared}", which is not supported. Save it as UTF-8.`)
+  }
+  // A declared UTF-16 encoding without a byte order mark means UTF-8 in HTML.
+  if (!mark && decoder.encoding.startsWith('utf-16')) decoder = new TextDecoder('utf-8', { fatal: true })
+  try {
+    decoder.decode(bytes)
+  } catch {
+    throw new Error(declared
+      ? `is not valid ${decoder.encoding}, the encoding it declares. Save it as UTF-8, or declare its real encoding.`
+      : `is not valid UTF-8${extension === '.html' ? ' and does not declare another encoding' : ''}. Save it as UTF-8.`)
+  }
+  return type.replace('utf-8', decoder.encoding)
+}
+
+// Finds the encoding an HTML file declares with <meta> or an XML declaration. Two different ones are refused.
+function declaredEncoding(head) {
+  const text = head.replace(/<!--[^]*?(-->|$)/g, '')
+  const meta = text.match(/<meta\b[^>]*?\bcharset\s*=\s*["']?\s*([^\s"';>/]+)/i)?.[1]
+  const xml = text.match(/^\s*<\?xml\b[^>]*?\bencoding\s*=\s*["']([^"']+)["']/)?.[1]
+  const name = (label) => { try { return new TextDecoder(label).encoding } catch { return label.toLowerCase() } }
+  if (meta && xml && name(meta) !== name(xml)) throw new Error(`declares two encodings, "${meta}" and "${xml}".`)
+  return meta ?? xml
+}
+
+// The alignment that CSS Paged Media gives each margin box by default.
+function boxAlignment(box) {
+  const [, edge, place] = box.match(/^(top|bottom|left|right)-(.+)$/)
+  if (edge === 'left' || edge === 'right') return { 'text-align': 'center', 'vertical-align': place }
+  const textAlign = { 'left-corner': 'right', left: 'left', center: 'center', right: 'right', 'right-corner': 'left' }[place]
+  return { 'text-align': textAlign, 'vertical-align': 'middle' }
 }
 
 // Chromium cannot add attachments. Refuse the job rather than silently leave them out.
@@ -144,8 +204,9 @@ async function render(job, { send, on }, read, marks) {
       // Chromium asks for this by itself, so it is not a missing file.
       if (pathname === '/favicon.ico') return await page('Fetch.fulfillRequest', { requestId, responseCode: 204 })
       const path = decodeURIComponent(pathname.slice(1))
-      const body = (await read(path)).toString('base64')
-      const type = TYPES[extname(path).toLowerCase()]
+      const bytes = await read(path)
+      const body = Buffer.from(bytes).toString('base64')
+      const type = textType(path, bytes)
       await page('Fetch.fulfillRequest', {
         requestId, body, responseCode: 200,
         responseHeaders: type ? [{ name: 'Content-Type', value: type }] : []
@@ -173,14 +234,28 @@ async function render(job, { send, on }, read, marks) {
   check()
   if (errorText) throw new Error(`Could not open ${job.document}: ${errorText}`)
   await Promise.race([loaded, evaluate('new Promise((done) => document.readyState === "complete" ? done() : addEventListener("load", () => done()))')])
+  await refuseQuirksMode(job, evaluate)
 
   const { fonts = [], styles = [], scripts = [], style = {} } = job
-  await evaluate(`(${prepare})(${JSON.stringify({
-    fonts: fonts.map((font) => ({ ...font, source: url(font.source) })),
-    styles: styles.map(url),
-    style
-  })})`)
-  for (const path of scripts) await evaluate(`${await read(path)}\n;undefined`)
+  try {
+    await evaluate(`(${prepare})(${JSON.stringify({
+      fonts: fonts.map((font) => ({ ...font, source: url(font.source) })),
+      styles: styles.map(url),
+      style
+    })})`)
+  } catch (error) {
+    check() // Gives the reason a file could not be loaded, if there is one.
+    throw error
+  }
+  for (const path of scripts) {
+    const bytes = await read(path)
+    try {
+      textType(path, bytes)
+    } catch (error) {
+      throw new Error(`Could not load ${path} (${error.message})`)
+    }
+    await evaluate(`${new TextDecoder().decode(bytes)}\n;undefined`)
+  }
   await evaluate('Promise.resolve(window.publishReady).then(() => document.fonts.ready).then(() => undefined)')
   check()
 
@@ -196,6 +271,8 @@ async function render(job, { send, on }, read, marks) {
   css.push(...(Array.isArray(inline) ? inline : []))
   refuseAll('The document uses print features that Chromium does not support', findUnsupported(css))
 
+  // Do this after reading the original CSS, because it changes the stylesheets.
+  await evaluate(`(${keepScriptStyles})()`)
   refuseAll('The job and document use conflicting page settings',
     await evaluate(`(${applyPageSettings})(${JSON.stringify({ css: pageCss(job.page), ...job.page })})`) ?? [])
   if (marks) {
@@ -256,6 +333,34 @@ async function prepare({ fonts, styles, style }) {
       document.head.append(link)
     })
   }
+}
+
+// Runs inside the page. Turning scripts off makes Chromium show <noscript> and use CSS for pages without
+// scripts. The document's scripts have already run, so keep the styles that apply when scripts are on.
+function keepScriptStyles() {
+  const update = (media) => {
+    if (!/scripting/i.test(media.mediaText)) return
+    media.mediaText = media.mediaText.replace(/\(\s*scripting\s*(?::\s*([a-z-]+)\s*)?\)/gi, (_, value) =>
+      (!value || value.toLowerCase() === 'enabled' ? '(min-width: 0px)' : '(max-width: -1px)'))
+  }
+  const updateRules = (rules) => {
+    for (const rule of rules) {
+      if (rule instanceof CSSMediaRule || rule instanceof CSSImportRule) update(rule.media)
+      const inner = rule instanceof CSSImportRule ? rule.styleSheet?.cssRules : rule.cssRules
+      if (inner) updateRules(inner)
+    }
+  }
+  const updateRoot = (root) => {
+    for (const sheet of [...root.styleSheets, ...root.adoptedStyleSheets]) {
+      update(sheet.media)
+      updateRules(sheet.cssRules)
+    }
+    for (const element of root.querySelectorAll('*')) {
+      if (element.localName === 'noscript') element.style.setProperty('display', 'none', 'important')
+      if (element.shadowRoot) updateRoot(element.shadowRoot)
+    }
+  }
+  updateRoot(document)
 }
 
 // Runs inside the page. The job's settings replace the document's general page settings, but not those for

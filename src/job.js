@@ -28,8 +28,9 @@ function required(value, where) {
 }
 
 export function validate(job) {
-  only(job, 'job', 'document', 'fonts', 'styles', 'style', 'scripts', 'page', 'markings', 'target')
+  only(job, 'job', 'document', 'allowQuirksMode', 'fonts', 'styles', 'style', 'scripts', 'page', 'markings', 'target')
   required(job?.document, 'document')
+  if (![undefined, true, false].includes(job.allowQuirksMode)) throw new JobError('Invalid allowQuirksMode.')
   for (const name of ['styles', 'scripts']) list(job[name], name).forEach((path) => required(path, name))
   for (const font of list(job.fonts, 'fonts')) {
     only(font, 'font', 'family', 'source', 'weight', 'style')
