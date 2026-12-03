@@ -1,0 +1,40 @@
+#!/bin/sh
+# Runs every test on each browser before a commit, using exactly the files being committed.
+# Turn it on once per clone:   git config core.hooksPath .githooks
+# Choose the browsers:         git config sheetfed.browsers "/usr/bin/chromium /path/to/chromium-headless-shell"
+#                              (or set SHEETFED_BROWSERS, which takes priority)
+# Skipped for commits that only change documentation, and on wip/* branches.
+# To skip it once:             git commit --no-verify
+set -eu
+
+stop() {
+  printf '\nCommit stopped: %s\nTo commit anyway, use git commit --no-verify.\n' "$1" >&2
+  exit 1
+}
+
+case "$(git symbolic-ref --short -q HEAD || true)" in
+  wip/*) exit 0 ;;
+esac
+
+# Documentation only: Markdown files, docs/ and LICENSE.
+if ! git diff --cached --name-only --diff-filter=ACMRD | grep -qvE '(\.md$|^docs/|^LICENSE$)'; then
+  exit 0
+fi
+
+browsers="${SHEETFED_BROWSERS:-$(git config --get sheetfed.browsers || true)}"
+[ -n "$browsers" ] || stop 'no browsers to test with. Set them with git config sheetfed.browsers "<path> <path>".'
+for browser in $browsers; do
+  [ -x "$browser" ] || stop "the browser $browser cannot be run."
+done
+
+# Test the staged files, not the working folder, which can contain changes that are not being committed.
+snapshot="$(mktemp -d "${TMPDIR:-/tmp}/sheetfed-commit-XXXXXX")"
+trap 'rm -rf "$snapshot"' EXIT INT TERM
+git checkout-index --all --prefix="$snapshot/"
+cd "$snapshot"
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
+
+for browser in $browsers; do
+  printf 'Testing the commit with %s\n' "$browser" >&2
+  BROWSER="$browser" node --test --test-timeout=30000 --test-reporter=dot >&2 || stop "tests failed with $browser."
+done

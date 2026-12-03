@@ -292,6 +292,15 @@ Run the tests on each browser you support, because these are different programs:
 - `chromium --headless` is the full browser without a visible window ("new" headless mode).
 - `chromium-headless-shell`, or `chrome-headless-shell` from Google, is the smaller "old" headless mode. It has been [separate from Chrome since version 132](https://developer.chrome.com/blog/removing-headless-old-from-chrome).
 
+**Before each commit:** GitHub only runs the tests for pull requests to `main` and for release tags, so test locally. A pre-commit hook in `.githooks` runs every test on each browser, using exactly the files being committed, and stops the commit if any fail. It takes about 2.5 minutes on both browsers. Turn it on once in each clone:
+
+```sh
+git config core.hooksPath .githooks
+git config sheetfed.browsers "/usr/bin/chromium /path/to/chromium-headless-shell"
+```
+
+It is skipped for commits that only change documentation, and on `wip/*` branches. To skip it once, use `git commit --no-verify`.
+
 The tests cover the command, library, content check and page layout. The layout tests read the finished PDFs and look for missing, repeated, hidden or overlapping text. They also include deliberate mistakes to check that these problems can be found. pdf-lib and Ghostscript are not in the automated tests and were only checked by hand.
 
 ## Develop, build and release
