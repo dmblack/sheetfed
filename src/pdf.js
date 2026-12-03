@@ -15,21 +15,39 @@ const TOKEN = /<<[^>]*>>|<([0-9A-Fa-f\s]*)>|\((?:\\[^]|[^\\()])*\)|[[\]]|\/[^\s/
  * readItems     Returns the text and images on a page: [{ kind, bottom, top, missing }]. Positions are in
  *               points from the bottom of the page. missing is true for text without a usable character.
  * readLinkPages Returns a map from each link target's id to the pages where its links' text is printed.
+ * index         The newest index: { start, trailer, size }. Used to add an update to the end of the PDF.
+ * readDictionary  Returns an object's dictionary as text.
  */
 export function readPdf(pdf) {
   const text = pdf.toString('latin1')
   const fail = (what) => { throw new Error(`Cannot check the PDF made by this browser: ${what}.`) }
 
   const start = Number(/startxref\s+(\d+)\s+%%EOF\s*$/.exec(text.slice(-200))?.[1] ?? fail('it has no index'))
-  const index = /^xref\s+0 (\d+)\s+/.exec(text.slice(start, start + 60)) ?? fail('its index is in a different format')
-  const offsets = Array.from({ length: Number(index[1]) }, (_, number) => {
-    const at = start + index[0].length + number * 20
-    return Number(text.slice(at, at + 10))
-  })
+  // Reads the newest index first, then each older one that it points to with /Prev. Newer entries win.
+  const offsets = []
+  let trailer
+  for (let at = start, seen = new Set(); at !== null;) {
+    if (seen.has(at)) fail('its index refers to itself')
+    seen.add(at)
+    let position = at + (/^xref\s+/.exec(text.slice(at, at + 10)) ?? fail('its index is in a different format'))[0].length
+    for (let section; (section = /^(\d+) (\d+)\s+/.exec(text.slice(position, position + 40)));) {
+      position += section[0].length
+      for (let entry = 0; entry < Number(section[2]); entry += 1) {
+        const line = text.slice(position + entry * 20, position + entry * 20 + 20)
+        if (!/^\d{10} \d{5} [nf]\s{2}$/.test(line)) fail('an index entry is in a different format')
+        offsets[Number(section[1]) + entry] ??= line[17] === 'n' ? Number(line.slice(0, 10)) : null
+      }
+      position += Number(section[2]) * 20
+    }
+    const dictionary = (/^trailer\s*(<<[^]*?>>)\s*startxref/.exec(text.slice(position)) ?? fail('its index has no trailer'))[1]
+    trailer ??= dictionary
+    const previous = /\/Prev\s+(\d+)/.exec(dictionary)
+    at = previous ? Number(previous[1]) : null
+  }
   const objects = new Map()
   function readObject(number) {
     if (!objects.has(number)) {
-      const at = offsets[number]
+      const at = offsets[number] ?? fail(`object ${number} is missing`)
       const source = text.slice(at, text.indexOf('endobj', at))
       const open = /^(\d+) 0 obj\s*/.exec(source)
       if (Number(open?.[1]) !== number) fail(`object ${number} is missing`)
@@ -60,7 +78,6 @@ export function readPdf(pdf) {
     return new Map([...list.matchAll(/\/(\S+) (\d+) 0 R/g)].map(([, key, number]) => [key, Number(number)]))
   }
 
-  const trailer = text.slice(text.lastIndexOf('trailer'))
   const catalog = readObject(reference(trailer, 'Root') ?? fail('it has no root')).dictionary
   const pageNumbers = []
   function addPages(number) {
@@ -186,5 +203,6 @@ export function readPdf(pdf) {
     return items
   }
 
-  return { pages, destinations, readItems, readLinkPages }
+  const readDictionary = (number) => readObject(number).dictionary
+  return { pages, destinations, readItems, readLinkPages, index: { start, trailer, size: offsets.length }, readDictionary }
 }

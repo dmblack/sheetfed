@@ -28,9 +28,10 @@ function required(value, where) {
 }
 
 export function validate(job) {
-  only(job, 'job', 'document', 'allowQuirksMode', 'fonts', 'styles', 'style', 'scripts', 'page', 'markings', 'target')
+  only(job, 'job', 'document', 'allowQuirksMode', 'metadata', 'fonts', 'styles', 'style', 'scripts', 'page', 'markings', 'target')
   required(job?.document, 'document')
   if (![undefined, true, false].includes(job.allowQuirksMode)) throw new JobError('Invalid allowQuirksMode.')
+  if (![undefined, 'full', 'minimal'].includes(job.metadata)) throw new JobError('metadata must be "full" or "minimal".')
   for (const name of ['styles', 'scripts']) list(job[name], name).forEach((path) => required(path, name))
   for (const font of list(job.fonts, 'fonts')) {
     only(font, 'font', 'family', 'source', 'weight', 'style')

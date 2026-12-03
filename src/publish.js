@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { extname } from 'node:path'
 import { findMissingCharacters } from './characters.js'
 import { changesPageCounter, findUnsupported } from './features.js'
@@ -5,10 +6,12 @@ import { findLostContent, readPageKinds } from './guard.js'
 import { JobError, reader, validate } from './job.js'
 import { environmentPolicy } from './markings/environment-policy.js'
 import { createMarkings } from './markings/markings.js'
+import { addMetadata, describe } from './metadata.js'
 import { readPdf } from './pdf.js'
 import { applyPolicies, PolicyError } from './policy.js'
 import { addReferences } from './references.js'
 import { untilStopped } from './stop.js'
+import { VERSION } from './version.js'
 
 export { createMarkings, environmentPolicy, JobError, PolicyError }
 
@@ -57,8 +60,13 @@ async function publishJob(input, { browser, root, files, markings = createMarkin
   requireFinishers(job.target, finishers)
   const read = await reader(root, files)
 
-  let pdf = await print(job, { browser, read, marks, signal })
+  const printed = await print(job, { browser, read, marks, signal })
+  let pdf = printed.pdf
   if (job.target.date) pdf = setDates(pdf, job.target.date)
+  pdf = addMetadata(pdf, {
+    producer: `Sheetfed ${VERSION}; ${printed.browser.product}`,
+    details: describe(job, { version: VERSION, browser: `${printed.browser.product} ${printed.browser.revision}`, hashes: printed.hashes })
+  })
   for (const { name, run } of finishers) {
     pdf = Buffer.from(await untilStopped(signal, () => run(pdf, structuredClone(job), read, signal)))
     if (!pdf.subarray(0, 5).equals(Buffer.from('%PDF-'))) throw new Error(`Finisher "${name}" did not return a PDF.`)
@@ -187,6 +195,10 @@ async function render(job, { send, on }, read, marks) {
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
   const page = (method, params) => send(method, params, sessionId)
   const problems = []
+  const { product = 'unknown browser', revision = 'unknown revision' } = await send('Browser.getVersion')
+  // The SHA-256 of each file as it was supplied, for the metadata.
+  const hashes = new Map()
+  const record = (path, bytes) => { if (!hashes.has(path)) hashes.set(path, createHash('sha256').update(bytes).digest('hex')) }
 
   const evaluate = async (expression) => {
     const { result, exceptionDetails: error } = await page('Runtime.evaluate', {
@@ -205,6 +217,7 @@ async function render(job, { send, on }, read, marks) {
       if (pathname === '/favicon.ico') return await page('Fetch.fulfillRequest', { requestId, responseCode: 204 })
       const path = decodeURIComponent(pathname.slice(1))
       const bytes = await read(path)
+      record(path, bytes)
       const body = Buffer.from(bytes).toString('base64')
       const type = textType(path, bytes)
       await page('Fetch.fulfillRequest', {
@@ -249,6 +262,7 @@ async function render(job, { send, on }, read, marks) {
   }
   for (const path of scripts) {
     const bytes = await read(path)
+    record(path, bytes)
     try {
       textType(path, bytes)
     } catch (error) {
@@ -306,7 +320,7 @@ async function render(job, { send, on }, read, marks) {
   })
   const missing = await findMissingCharacters(readPdf(pdf), evaluate)
   if (missing) throw new JobError(missing)
-  return pdf
+  return { pdf, browser: { product, revision }, hashes }
 }
 
 function refuseAll(title, problems) {

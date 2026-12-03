@@ -6,9 +6,8 @@ import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { chromium } from './chromium.js'
 import { createMarkings, environmentPolicy, JobError, PolicyError, publish } from './publish.js'
+import { VERSION } from './version.js'
 
-// The build replaces SHEETFED_VERSION with the Git tag or commit.
-const VERSION = typeof SHEETFED_VERSION === 'undefined' ? 'development' : SHEETFED_VERSION
 
 const HELP = `Usage: sheetfed <job.json> <output.pdf> --browser <path> [options]
 

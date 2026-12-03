@@ -1,6 +1,7 @@
 // Run with: BROWSER=/usr/bin/chromium npm test   (also needs pdftotext and pdftoppm from Poppler)
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createSocket } from 'node:dgram'
 import { createServer } from 'node:http'
@@ -168,6 +169,46 @@ test('reads UTF-16 with a byte order mark, and refuses stylesheets and scripts t
   await assert.rejects(run(job('<p>', { scripts: ['latin1.js'] })), /latin1\.js \(is not valid UTF-8\. Save it as UTF-8/)
 })
 
+const readInfo = (pdf) => Object.fromEntries(execFileSync('pdfinfo', ['-custom', '-'], { input: pdf }).toString()
+  .split('\n').map((line) => /^(\w+):\s+(.*)$/.exec(line)?.slice(1)).filter(Boolean))
+const sha256 = (text) => createHash('sha256').update(text).digest('hex')
+
+test('records the versions, settings and file hashes in the PDF metadata', async () => {
+  const outside = mkdtempSync(join(tmpdir(), 'sheetfed-outside-'))
+  try {
+    writeFileSync(join(outside, 'house.css'), 'p { color: navy }')
+    const input = job('<p>text</p>', {
+      styles: ['house.css'], page: { size: 'A5', margins: '15mm' }, markings: { classification: 'OFFICI\u00c9 \u2713' }
+    })
+    const options = { files: { 'house.css': join(outside, 'house.css') } }
+    const pdf = await run(input, options)
+    const info = readInfo(pdf)
+    const details = JSON.parse(info.Sheetfed)
+    assert.equal(info.Title, 'T')
+    assert.match(info.Producer, /^Sheetfed development; (Headless)?Chrome\/\d+\.\d+\.\d+\.\d+$/)
+    assert.match(details.browser, /^(Headless)?Chrome\/[\d.]+ @[0-9a-f]{40}$/)
+    assert.deepEqual(details, {
+      sheetfed: 'development',
+      browser: details.browser,
+      document: `document.html sha256:${sha256(html('<p>text</p>'))}`,
+      styles: [`house.css sha256:${sha256('p { color: navy }')}`],
+      page: { size: 'A5', margins: '15mm' },
+      markings: { classification: 'OFFICI\u00c9 \u2713' }
+    })
+    assert.ok(!info.Sheetfed.includes(outside), 'paths on this machine are never recorded')
+    assert.match(pages(pdf)[0], /text/)
+
+    const minimal = JSON.parse(readInfo(await run({ ...input, metadata: 'minimal', allowQuirksMode: true }, options)).Sheetfed)
+    assert.deepEqual(minimal, {
+      sheetfed: 'development', browser: details.browser, document: details.document.replace('document.html ', ''),
+      styles: [details.styles[0].replace('house.css ', '')]
+    })
+    await assert.rejects(run({ ...input, metadata: 'none' }, options), /metadata must be "full" or "minimal"/)
+  } finally {
+    rmSync(outside, { recursive: true, force: true })
+  }
+})
+
 test('refuses quirks mode unless the job allows it', async () => {
   const publishWith = (start, extra) => {
     writeFileSync(join(root, 'mode.html'), `${start}<meta charset="utf-8"><title>T</title><p id="mode"></p>
@@ -270,7 +311,10 @@ test('any connection can be supplied, and it is always closed', async () => {
     }
   })
   evaluated = { pages: [], problems: [], links: [], notes: 0, length: 0 }
-  assert.ok((await run(job('<p>'), { browser: fake() })).equals(real))
+  // Sheetfed adds its metadata to the end of whatever the connection printed.
+  const fromFake = await run(job('<p>'), { browser: fake() })
+  assert.ok(fromFake.subarray(0, real.length).equals(real))
+  assert.match(readInfo(fromFake).Producer, /^Sheetfed development; unknown browser$/)
   await assert.rejects(run(job('<p>'), { browser: fake('Page.printToPDF'), timeout: 200 }), /timed out/)
   assert.equal(closed, 2)
   await assert.rejects(run(job('<p>'), { browser: '/usr/bin/chromium' }), /browser function/)

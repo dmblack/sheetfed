@@ -83,6 +83,7 @@ Only `document` and `target.type` are required. Unknown fields are errors, so a 
 | Field | What it does |
 | --- | --- |
 | `allowQuirksMode` | Set to `true` to publish a document that would be laid out in quirks mode. See [Missing characters and unsupported features](#missing-characters-and-unsupported-features). |
+| `metadata` | How much to record in the PDF's metadata: `"full"` (the default) or `"minimal"`. See [Metadata](#metadata). |
 | `fonts` | Loads each font file before layout. Publishing stops if one fails. |
 | `styles` | Adds stylesheets, in order, after the document's own. |
 | `style` | Sets CSS variables. `bodyFont` becomes `--body-font`, and your CSS decides how to use it. |
@@ -245,6 +246,24 @@ Finishers and policies are code, so a job file cannot name them. Pass them to th
 - `examples/finishers/command.js` exports `external`, which wraps any command-line PDF tool.
 
 PDF/A is outside Sheetfed's scope. Callers who need it can supply a finisher, and are responsible for checking the result. See [decision 0008](docs/decisions/0008-finishers-and-pdfa.md).
+
+## Metadata
+
+Sheetfed records how each PDF was made in its document information, which PDF viewers show as document properties:
+
+```text
+Producer: Sheetfed 2026.12.01-rc1; HeadlessChrome/156.0.8078.79
+Sheetfed: {"sheetfed":"2026.12.01-rc1","browser":"HeadlessChrome/156.0.8078.79 @a21ce95c…",
+           "document":"document.html sha256:5e1c…","styles":["house.css sha256:9b07…"],
+           "page":{"size":"A4","margins":"20mm"},"markings":{"classification":"OFFICIAL"}}
+```
+
+- `browser` is Chromium's version and the source revision it was built from.
+- Each job file is recorded with the SHA-256 hash of the bytes that were used, so a reader can check that they have the same document, stylesheets and scripts. Files that these load, fonts and `style` values are not recorded.
+- Names are those the job uses, never paths on this machine.
+- `page`, `markings` and `allowQuirksMode` are copied from the job. The marking text is recorded because records and data-loss-prevention systems can read it there. It stays in the metadata even if the pages' markings are later removed.
+
+Set `"metadata": "minimal"` to record only the versions and the files' hashes, without names or settings. The entries are added to the end of Chromium's PDF as a standard PDF update, so Chromium's bytes are unchanged. They do not change whether a repeat run gives identical bytes. Finishers run afterwards and can change the metadata. See [decision 0023](docs/decisions/0023-metadata.md).
 
 ## Reproducibility
 
