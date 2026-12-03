@@ -6,7 +6,7 @@
 ## Decision
 
 - Host the project in a public GitHub repository and do the work on `development`. `main` is protected. Changes need a pull request and passing checks.
-- Checks run on pushes to `main` and `development`, and on pull requests. They test the source and binary on both browsers, in a Debian container, as an unprivileged user with Chromium's sandbox on.
+- Checks run on pull requests to `main`, when started by hand, and for release tags. Pushes to `development` are tested locally, not on GitHub, so that GitHub only runs the checks when a release is being prepared. They test the source and binary on both browsers, in a Debian container, as an unprivileged user with Chromium's sandbox on.
 - GitHub actions are fixed to a full commit, and checks can only read the repository.
 - A version tag on `main` starts the release workflow. It creates a **draft**, and a person checks and publishes it. Each release has the binary, changelog, SBOM, manifest, hashes, licences and signed build provenance. See [building and releasing](../releasing.md).
 - The release runs the normal checks, then takes the tested binary from the container. Nothing is rebuilt after testing.

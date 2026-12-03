@@ -41,7 +41,7 @@ The first command checks that the files match the published hashes. The second c
 ## Make a release
 
 1. Complete the [release checklist](release-checklist.md).
-2. Merge the changes from `development` to `main` with a pull request. Use a merge commit, because the changelog is made from commit messages.
+2. Merge the changes from `development` to `main` with a pull request. Use a merge commit, because the changelog is made from commit messages. The pull request runs every test on GitHub, and must pass before it can be merged. Pushes to `development` are not tested on GitHub, so run the tests locally before pushing. To test `development` on GitHub without a pull request, run the CI workflow by hand: `gh workflow run CI --ref development`.
 3. Tag the commit on `main`, then push the tag:
 
    ```sh

@@ -1,9 +1,12 @@
 name: CI
 
+# GitHub runs the tests only when a release is being prepared: on pull requests to main, which main's
+# protection requires, or when started by hand. Release tags run the same tests in release.yml.
+# Pushes to development are not tested here, so run the tests locally first.
 on:
-  push:
-    branches: [main, development]
   pull_request:
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
