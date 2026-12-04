@@ -10,6 +10,7 @@ import { addMetadata, describe } from './metadata.js'
 import { readPdf } from './pdf.js'
 import { applyPolicies, PolicyError } from './policy.js'
 import { addReferences } from './references.js'
+import { findMissingText } from './text.js'
 import { untilStopped } from './stop.js'
 import { VERSION } from './version.js'
 
@@ -293,6 +294,7 @@ async function render(job, { send, on }, read, marks) {
     await evaluate(`{ const sheet = document.createElement('style'); sheet.id = 'sheetfed-markings'
       sheet.textContent = ${JSON.stringify(markingCss(marks))}; document.head.append(sheet) }`)
   }
+  let expected
   const pdf = await addReferences({
     evaluate,
     print: async () => {
@@ -306,9 +308,10 @@ async function render(job, { send, on }, read, marks) {
       return Buffer.from(data, 'base64')
     },
     checkPage: async () => {
-      const lost = await findLostContent(page, evaluate, marks)
+      const { problems: lost, text } = await findLostContent(page, evaluate, marks)
       check()
       refuseAll('Some content could be lost or hard to read', lost)
+      expected = text
     },
     readKinds: () => readPageKinds(page, evaluate),
     setWidth: async (width) => {
@@ -318,15 +321,23 @@ async function render(job, { send, on }, read, marks) {
     },
     changesPageCounter: changesPageCounter(css)
   })
-  const missing = await findMissingCharacters(readPdf(pdf), evaluate)
+  const printed = readPdf(pdf)
+  const missing = await findMissingCharacters(printed, evaluate)
   if (missing) throw new JobError(missing)
+  if (!expected) throw new Error('The text to print was not collected.')
+  const lostText = findMissingText(expected, printed)
+  const atBreaks = lostText.some((problem) => / is missing| printed /.test(problem))
+  refuseAll('Some text in the finished PDF is missing, repeated or cannot be checked', lostText, atBreaks
+    ? 'Chromium can lose or repeat text where pages break, without an error. Different page margins, or removing ' +
+      'orphans, widows or break rules near the text, can avoid it.'
+    : '')
   return { pdf, browser: { product, revision }, hashes }
 }
 
-function refuseAll(title, problems) {
+function refuseAll(title, problems, note = '') {
   if (!problems.length) return
   const more = problems.length > 10 ? `\n  and ${problems.length - 10} more` : ''
-  throw new JobError(`${title}:\n  ${problems.slice(0, 10).join('\n  ')}${more}`)
+  throw new JobError(`${title}:\n  ${problems.slice(0, 10).join('\n  ')}${more}${note ? `\n${note}` : ''}`)
 }
 
 // Runs inside the page. Order: document CSS, then supplied stylesheets.

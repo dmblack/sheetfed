@@ -3,7 +3,7 @@
 set -eu
 
 echo "node $(node --version)"
-dpkg-query -W chromium chromium-headless-shell fonts-dejavu-core fonts-liberation
+dpkg-query -W chromium chromium-headless-shell fonts-dejavu-core fonts-freefont-ttf fonts-liberation
 
 npm run build
 for browser in /usr/bin/chromium /usr/bin/chromium-headless-shell; do

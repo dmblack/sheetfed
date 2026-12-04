@@ -41,7 +41,7 @@ This is **not a guarantee**. The check can miss:
 
 - text inside images or a canvas
 - text that is hard to read but not the same colour as its background
-- repeated text, and changes made by animations or finishers
+- text lost or repeated where pages break, which [decision 0024](0024-check-the-finished-pdf.md) checks in the finished PDF, and changes made by animations or finishers
 - unusual layouts or page rules that Chromium prints differently from the measured layout.
 
 It can also refuse a document that would have printed correctly. The attribute skips checks, so only use it for content that can safely be lost or that does not cover anything important.

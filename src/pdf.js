@@ -4,7 +4,7 @@ const multiply = ([a, b, c, d, e, f], [A, B, C, D, E, F]) => [
   a * A + b * C, a * B + b * D, c * A + d * C, c * B + d * D, e * A + f * C + E, e * B + f * D + F
 ]
 const IDENTITY = [1, 0, 0, 1, 0, 0]
-const TOKEN = /<<[^>]*>>|<([0-9A-Fa-f\s]*)>|\((?:\\[^]|[^\\()])*\)|[[\]]|\/[^\s/[\]<>()]*|[-+]?(?:\d+\.?\d*|\.\d+)|[A-Za-z'"][A-Za-z0-9*'"]*/g
+const TOKEN = /<<(?:[^<>()]|<[0-9A-Fa-f\s]*>|\((?:\\[^]|[^\\()])*\))*>>|<([0-9A-Fa-f\s]*)>|\((?:\\[^]|[^\\()])*\)|[[\]]|\/[^\s/[\]<>()]*|[-+]?(?:\d+\.?\d*|\.\d+)|[A-Za-z'"][A-Za-z0-9*'"]*/g
 
 /**
  * Reads what Sheetfed needs from a PDF made by Chromium. This is not a general PDF reader: it stops with
@@ -14,6 +14,13 @@ const TOKEN = /<<[^>]*>>|<([0-9A-Fa-f\s]*)>|\((?:\\[^]|[^\\()])*\)|[[\]]|\/[^\s/
  * destinations  Map from each link target's id to its page number, starting at 0.
  * readItems     Returns the text and images on a page: [{ kind, bottom, top, missing }]. Positions are in
  *               points from the bottom of the page. missing is true for text without a usable character.
+ * readText      Returns the text drawn on a page, in the order it is drawn: [{ text, mcid, stream, clipped,
+ *               unknown }]. mcid links it to the structure, or is null. stream is the form it is in, if that form
+ *               has its own links, or null. clipped is true for text drawn inside a clip, such as the page's
+ *               content area. unknown is true if a character cannot be identified.
+ * readStructure Returns each piece of text in the structure, in reading order: [{ type, parts }], or null if
+ *               the PDF has no structure. Each part is [page, mcid, stream]. A piece that continues on another
+ *               page has a part on each page.
  * readLinkPages Returns a map from each link target's id to the pages where its links' text is printed.
  * index         The newest index: { start, trailer, size }. Used to add an update to the end of the PDF.
  * readDictionary  Returns an object's dictionary as text.
@@ -148,18 +155,22 @@ export function readPdf(pdf) {
   }
   function readPageItems(page) {
     const items = []
-    const add = (kind, matrix, left, bottom, right, top, missing = false) => {
+    const add = (kind, matrix, left, bottom, right, top, extra) => {
       const corners = [[left, bottom], [left, top], [right, bottom], [right, top]]
       const y = corners.map(([across, up]) => across * matrix[1] + up * matrix[3] + matrix[5])
-      items.push({ kind, bottom: Math.min(...y), top: Math.max(...y), missing })
+      items.push({ kind, bottom: Math.min(...y), top: Math.max(...y), missing: false, ...extra })
     }
 
-    function readContent(object, base, depth) {
+    // marks holds the marked content around the current command. The innermost MCID links it to the structure.
+    // An MCID inside a form belongs to that form, which is stream. clipped is true inside a clip, such as the one
+    // Chromium puts around each page's content area.
+    function readContent(object, base, depth, marks, clippedBase, stream) {
       if (depth > 50) fail('its content is nested too deeply')
       const images = readResources(object, 'XObject')
       const fonts = readResources(object, 'Font')
       const saved = []
       let current = base
+      let clipped = clippedBase
       let line = IDENTITY
       let font = null
       let size = 0
@@ -168,8 +179,21 @@ export function readPdf(pdf) {
         if (hex !== undefined) { values.push(hex.replace(/\s/g, '')); continue }
         if (!/^[A-Za-z'"]/.test(token)) { values.push(token); continue }
         const numbers = () => values.slice(-6).map(Number)
-        if (token === 'q') saved.push(current)
-        else if (token === 'Q') current = saved.pop() ?? fail('its content is not balanced')
+        if (token === 'BDC' || token === 'BMC') {
+          const properties = token === 'BDC' ? values.at(-1) ?? '' : ''
+          const mcid = /\/MCID\s+(\d+)/.exec(properties)?.[1]
+          if (/\/ActualText\b/.test(properties)) {
+            // The text that the glyphs inside show, for glyphs that do not each have their own characters.
+            const [, hex, literal] = /\/ActualText\s*(?:<([0-9A-Fa-f\s]*)>|\(((?:\\[^]|[^\\()])*)\))/.exec(properties)
+              ?? fail('it has text in an unexpected format')
+            marks.push({ actual: readString(hex === undefined ? readLiteral(literal) : Buffer.from(hex.replace(/\s/g, ''), 'hex')) })
+          } else marks.push(mcid === undefined ? null : { mcid: Number(mcid), stream })
+        } else if (token === 'EMC') {
+          if (!marks.length) fail('its marked content is not balanced')
+          marks.pop()
+        } else if (token === 'q') saved.push([current, clipped])
+        else if (token === 'Q') [current, clipped] = saved.pop() ?? fail('its content is not balanced')
+        else if (token === 'W' || token === 'W*') clipped = true
         else if (token === 'cm') current = multiply(numbers(), current)
         else if (token === 'BT') line = IDENTITY
         else if (token === 'Tm') line = numbers()
@@ -183,15 +207,18 @@ export function readPdf(pdf) {
           const glyphs = codes.match(new RegExp(`.{${width}}`, 'g')) ?? (codes ? fail('text has an unexpected format') : [])
           if (values.some((value) => value.startsWith('('))) fail('text has an unexpected format')
           const missing = glyphs.some((glyph) => /^0+$/.test(glyph))
+          const mark = marks.findLast((item) => item?.mcid !== undefined)
+          const actual = marks.findLast((item) => item?.actual !== undefined) ?? null
           // The exact width only matters for rotated text.
-          add('text', multiply(line, current), 0, -0.25 * size, glyphs.length * size * 0.6, 0.85 * size, missing)
+          add('text', multiply(line, current), 0, -0.25 * size, glyphs.length * size * 0.6, 0.85 * size, { missing, font, glyphs, mcid: mark?.mcid ?? null, stream: mark?.stream ?? null, clipped, actual })
         } else if (['TD', 'T*', "'", '"', 'BI'].includes(token)) fail(`it uses the ${token} command`)
         else if (token === 'Do') {
-          const item = readObject(images.get(values.at(-1)?.slice(1)) ?? fail('an image is missing'))
+          const number = images.get(values.at(-1)?.slice(1)) ?? fail('an image is missing')
+          const item = readObject(number)
           if (/\/Subtype\s*\/Image/.test(item.dictionary)) add('image', current, 0, 0, 1, 1)
           else {
             const own = /\/Matrix\s*\[([^\]]*)\]/.exec(item.dictionary)?.[1].trim().split(/\s+/).map(Number) ?? IDENTITY
-            readContent(item, multiply(own, current), depth + 1)
+            readContent(item, multiply(own, current), depth + 1, [...marks], clipped, number)
           }
         }
         values = []
@@ -199,10 +226,113 @@ export function readPdf(pdf) {
     }
     const { dictionary } = readObject(pageNumbers[page])
     const content = reference(dictionary, 'Contents') ?? fail('a page has no content')
-    readContent({ ...readObject(content), dictionary: dictionary + readObject(content).dictionary }, IDENTITY, 0)
+    const marks = []
+    readContent({ ...readObject(content), dictionary: dictionary + readObject(content).dictionary }, IDENTITY, 0, marks, false, null)
+    if (marks.length) fail('its marked content is not balanced')
     return items
   }
 
+  // A PDF text string is UTF-16 with a byte order mark, or otherwise one byte for each character.
+  function readString(bytes) {
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes.subarray(2))
+    return bytes.toString('latin1')
+  }
+  function readLiteral(source) {
+    const escapes = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f' }
+    const text = source.replace(/\\(?:([0-7]{1,3})|(\r\n|[\r\n])|([^]))/g, (_, octal, newline, other) => {
+      if (octal) return String.fromCharCode(parseInt(octal, 8) & 0xff)
+      if (newline) return ''
+      return escapes[other] ?? other
+    })
+    return Buffer.from(text, 'latin1')
+  }
+
+  // Each font's map from character codes to text.
+  const unicode = new Map()
+  function readUnicode(font) {
+    if (!unicode.has(font)) {
+      const map = new Map()
+      const source = reference(readObject(font).dictionary, 'ToUnicode')
+      if (source !== null) {
+        const cmap = readStream(readObject(source))
+        const decode = (hex) => {
+          const units = hex.replace(/\s/g, '').match(/.{4}/g) ?? []
+          return String.fromCharCode(...units.map((unit) => parseInt(unit, 16)))
+        }
+        for (const [, list] of cmap.matchAll(/beginbfchar([^]*?)endbfchar/g)) {
+          for (const [, code, text] of list.matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]*)>/g)) map.set(parseInt(code, 16), decode(text))
+        }
+        for (const [, list] of cmap.matchAll(/beginbfrange([^]*?)endbfrange/g)) {
+          for (const [, low, high, text, array] of list.matchAll(/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(?:<([0-9A-Fa-f]*)>|\[([^\]]*)\])/g)) {
+            const from = parseInt(low, 16)
+            const to = parseInt(high, 16)
+            if (to - from > 0xffff) fail('a font has an unexpected character map')
+            const listed = array && [...array.matchAll(/<([0-9A-Fa-f]*)>/g)].map(([, item]) => decode(item))
+            for (let code = from; code <= to; code += 1) {
+              if (listed) {
+                if (listed[code - from] !== undefined) map.set(code, listed[code - from])
+                continue
+              }
+              // The last character of the range's text counts up with the code.
+              const first = decode(text)
+              map.set(code, first.slice(0, -1) + String.fromCharCode(first.charCodeAt(first.length - 1) + code - from))
+            }
+          }
+        }
+      }
+      unicode.set(font, map)
+    }
+    return unicode.get(font)
+  }
+  function readText(page) {
+    const shown = new Set()
+    return readItems(page).filter(({ kind }) => kind === 'text').map(({ font, glyphs, mcid, stream, clipped, actual }) => {
+      // ActualText replaces all the glyphs inside it, so it is used once.
+      if (actual) {
+        const text = shown.has(actual) ? '' : actual.actual
+        shown.add(actual)
+        return { text, mcid, stream, clipped, unknown: false }
+      }
+      const map = readUnicode(font)
+      // Chromium maps a glyph to U+0000 when it does not know its characters.
+      const characters = glyphs.map((glyph) => map.get(parseInt(glyph, 16))).map((character) => (character === '\0' ? undefined : character))
+      return { text: characters.map((character) => character ?? '\ufffd').join(''), mcid, stream, clipped, unknown: characters.includes(undefined) }
+    })
+  }
+
+  // Walks the structure in reading order. Each element that has its own marked content is a piece of text.
+  function readStructure() {
+    const root = reference(catalog, 'StructTreeRoot')
+    if (root === null) return null
+    const pieces = []
+    const waiting = [{ number: root, type: null }]
+    const visited = new Set()
+    while (waiting.length) {
+      const { number, type: parentType } = waiting.pop()
+      if (visited.has(number)) fail('its structure refers to itself')
+      visited.add(number)
+      const source = readObject(number).dictionary.trim().slice(2, -2)
+      const own = source.replace(/<<[^<>]*>>/g, '')
+      const type = /\/S\s*\/([^\s/[\]<>()]+)/.exec(own)?.[1] ?? parentType
+      const ownPage = reference(own, 'Pg')
+      const kids = /\/K\s*(?:\[([^\]]*)\]|(<<[^<>]*>>|\d+ 0 R|\d+))/.exec(source)
+      const parts = []
+      const children = []
+      for (const [, entry, child, content] of (kids?.[1] ?? kids?.[2] ?? '').matchAll(/<<([^<>]*)>>|(\d+) 0 R|(\d+)/g)) {
+        if (child) children.push({ number: Number(child), type })
+        else if (content || /\/MCID/.test(entry)) {
+          const mcid = Number(content ?? /\/MCID\s+(\d+)/.exec(entry)[1])
+          const page = pageNumbers.indexOf((entry && reference(entry, 'Pg')) ?? ownPage)
+          if (page < 0) fail('some text has no page')
+          parts.push([page, mcid, (entry && reference(entry, 'Stm')) ?? null])
+        }
+      }
+      if (parts.length) pieces.push({ type, parts })
+      waiting.push(...children.reverse())
+    }
+    return pieces
+  }
+
   const readDictionary = (number) => readObject(number).dictionary
-  return { pages, destinations, readItems, readLinkPages, index: { start, trailer, size: offsets.length }, readDictionary }
+  return { pages, destinations, readItems, readText, readStructure, readLinkPages, index: { start, trailer, size: offsets.length }, readDictionary }
 }

@@ -33,3 +33,4 @@ Do not rewrite the decision in an accepted record. Add a new record that replace
 | [0021](0021-missing-characters-and-unsupported-features.md) | Refuse missing characters and unsupported features | Accepted (missing characters); Implemented (unsupported features) |
 | [0022](0022-text-encodings-and-quirks-mode.md) | Read text encodings correctly and refuse quirks mode | Accepted (refuse rather than replace characters; refuse quirks mode unless allowed); Implemented (details) |
 | [0023](0023-metadata.md) | Record how each PDF was made in its metadata | Accepted (contents, marking text, file names with a minimal option); Implemented (details) |
+| [0024](0024-check-the-finished-pdf.md) | Check the text in the finished PDF | Accepted (refuse missing, repeated and uncheckable text); Implemented (details) |

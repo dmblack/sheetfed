@@ -3,14 +3,19 @@
  * lays out the document at the width of each kind of page and measures it. It also measures every page
  * header, footer and marking. This is a guard rail, not a guarantee. Stop page scripts before calling it.
  *
- * Returns a list of problems. Add data-sheetfed-allow-hidden to an element to skip it and its contents,
+ * Returns { problems, text }. Add data-sheetfed-allow-hidden to an element to skip it and its contents,
  * except for the checks that keep content on pages with the right marking.
+ *
+ * text lists each piece of text that should be printed, in document order: [element, text, flags]. The flags
+ * are 'optional' for text that may be hidden, 'repeats' for text that Chromium repeats on each page, and
+ * 'image' for text that Chromium may print as an image.
  */
 export async function findLostContent(page, evaluate, markings) {
   const names = Object.keys(markings ?? {}).filter(Boolean)
   await page('Emulation.setEmulatedMedia', { media: 'print' })
   await page('Emulation.setScrollbarsHidden', { hidden: true })
   const problems = new Set()
+  const text = []
   try {
     const found = await evaluate(`(${readPages})(${JSON.stringify(markings ?? null)})`)
     for (const problem of found.problems) problems.add(problem)
@@ -18,14 +23,16 @@ export async function findLostContent(page, evaluate, markings) {
       const size = { width: Math.floor(width), height: Math.floor(height) }
       await page('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false })
       const input = JSON.stringify({ name, ...size, marked: names })
-      for (const problem of await evaluate(`(${measure})(${input})`)) problems.add(problem)
+      const measured = await evaluate(`(${measure})(${input})`)
+      for (const problem of measured.problems) problems.add(problem)
+      text.push(...measured.text)
     }
   } finally {
     await page('Emulation.clearDeviceMetricsOverride')
     await page('Emulation.setScrollbarsHidden', { hidden: false })
     await page('Emulation.setEmulatedMedia', { media: '' })
   }
-  return [...problems]
+  return { problems: [...problems], text }
 }
 
 /** Returns the size and margins of every kind of page, in CSS pixels. */
@@ -259,6 +266,7 @@ function measure({ name: pageName, width: pageWidth, height: pageHeight, marked 
   const TOLERANCE = 1.5
   const REPLACED = 'img, svg, canvas, video, iframe, object, embed, textarea, input, select'
   const problems = []
+  const expected = []
   const report = (element, what, text = element.textContent) => {
     const words = (text ?? '').replace(/\s+/g, ' ').trim()
     problems.push(`<${element.localName}>${words ? ` "${words.slice(0, 60)}"` : ''} ${what}`)
@@ -319,6 +327,8 @@ function measure({ name: pageName, width: pageWidth, height: pageHeight, marked 
     }
     if (Number(style.zIndex) < 0 && style.position !== 'static') area.behind = true
     if (style.clipPath !== 'none' || style.maskImage !== 'none') area.shaped = element
+    // Chromium prints filtered content as an image, so its text cannot be read from the PDF.
+    if (style.filter !== 'none' || style.backdropFilter !== 'none') area.filtered = element
     areas.set(element, area)
     return area
   }
@@ -490,6 +500,17 @@ function measure({ name: pageName, width: pageWidth, height: pageHeight, marked 
   }
 
   const lines = []
+  // Chromium repeats table headers and footers, and fixed elements, on each page.
+  const repeating = new Map([[null, false]])
+  function repeats(element) {
+    if (!repeating.has(element)) {
+      const { display, position } = getComputedStyle(element)
+      repeating.set(element, display === 'table-header-group' || display === 'table-footer-group' || position === 'fixed'
+        || repeats(parentOf(element)))
+    }
+    return repeating.get(element)
+  }
+
   function checkText(text) {
     const owner = text.parentElement ?? text.getRootNode().host
     if (!text.data.trim() || !owner || owner.matches('script, style, noscript, template, title, textarea, option')) return
@@ -498,7 +519,18 @@ function measure({ name: pageName, width: pageWidth, height: pageHeight, marked 
       range.selectNodeContents(text)
       return [...range.getClientRects()]
     })
-    if (isAllowed(owner) || usedPage(owner) !== pageName) return
+    if (usedPage(owner) !== pageName) return
+    // The text that should be printed, to compare with the finished PDF. Text without a box is not printed.
+    const flags = repeats(owner) ? ['repeats'] : []
+    const expect = (...more) => expected.push([owner.localName, text.data, [...flags, ...more]])
+    const printed = document.createRange()
+    printed.selectNodeContents(text)
+    if (isShown(owner) && printed.getClientRects().length) {
+      const area = visibleArea(owner)
+      const optional = isAllowed(owner) || area.screenReaderOnly || area.shaped || findInvisibleColor(owner)
+      expect(...(optional ? ['optional'] : []), ...(area.filtered ? ['image'] : []))
+    }
+    if (isAllowed(owner)) return
 
     const details = closest(owner, (item) => item.localName === 'details' && !item.open
       && !closest(owner, (inner) => inner.localName === 'summary' && inner.parentElement === item))
@@ -622,5 +654,5 @@ function measure({ name: pageName, width: pageWidth, height: pageHeight, marked 
   checkOverlaps()
   helper.remove()
   scrollTo(0, 0)
-  return [...new Set(problems)]
+  return { problems: [...new Set(problems)], text: expected }
 }

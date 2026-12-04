@@ -169,7 +169,17 @@ It finds problems such as wide tables, long words, boxes that hide text, covered
 
 To fix wide content, let it wrap (for example, with `overflow-wrap: anywhere` or `white-space: pre-wrap`), use fewer columns, or put it on a landscape page. If hiding something is intentional, add `data-sheetfed-allow-hidden` to that element. This skips the check for everything inside it, so use it carefully. It does not turn off the checks that keep content on pages with the right marking.
 
-This is a guard rail, **not a guarantee**. See [decision 0019](docs/decisions/0019-content-check.md) for its limits.
+After printing, Sheetfed reads the text back out of the finished PDF and compares it with the text that should be printed. Chromium can lose text where pages break without any error, so **if any text is missing, printed more than once or cannot be checked, Sheetfed refuses the job**:
+
+```text
+Some text in the finished PDF is missing, repeated or cannot be checked:
+  <p> "Backups are tested every month." is missing. It should be on or after page 12
+Chromium can lose or repeat text where pages break, without an error. Different page margins, or removing orphans, widows or break rules near the text, can avoid it.
+```
+
+Spaces, dashes and case are not compared. Text added by CSS, form values and text in images are not checked. Text with a CSS `filter` is refused, because Chromium prints it as an image. `data-sheetfed-allow-hidden` also lets text be missing from the PDF.
+
+These are guard rails, **not a guarantee**. See [decision 0019](docs/decisions/0019-content-check.md) and [decision 0024](docs/decisions/0024-check-the-finished-pdf.md) for their limits.
 
 ## Contents page numbers
 
