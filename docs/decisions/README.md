@@ -36,3 +36,5 @@ Do not rewrite the decision in an accepted record. Add a new record that replace
 | [0024](0024-check-the-finished-pdf.md) | Check the text in the finished PDF | Accepted (refuse missing, repeated and uncheckable text); Implemented (details) |
 | [0025](0025-check-that-printed-text-can-be-seen.md) | Check that the printed text can be seen | Accepted (refuse cut off text and text printed over other text); Implemented (details) |
 | [0026](0026-publish-docbook-with-apache-fop.md) | Publish DocBook with Apache FOP | Accepted (DocBook with FOP is the default way to publish; HTML with Chromium stays for now); Implemented (details) |
+| [0027](0027-docbook-xsl-and-fop-not-xsltng.md) | Keep the DocBook XSL stylesheets and FOP for print, not DocBook xslTNG, and need no commercial tools | Accepted |
+| [0028](0028-styles-as-data.md) | Give DocBook styles as data, in the DocBook XSL stylesheets' own terms | Proposed |

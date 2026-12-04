@@ -45,7 +45,8 @@ The tools are given in a JSON file. [ci/tools.json](ci/tools.json) has the paths
 ```
 
 - `page` gives the size, orientation, margins and page numbers, as for HTML. The markings are printed in the top and bottom margins, and the page number as "N / M" at the bottom right.
-- `styles` are XSL stylesheets that customise the DocBook XSL stylesheets, such as their [parameters](https://docbook.sourceforge.net/release/xsl/current/doc/fo/). They are imported in order, after Sheetfed's default house style, which uses the Liberation fonts. They cannot change the job's page settings, markings or page numbers. A style that brings pages of another size is refused.
+- `styles` are XSL stylesheets that customise the DocBook XSL stylesheets, such as their [parameters](https://docbook.sourceforge.net/release/xsl/current/doc/fo/). They are imported in order, after Sheetfed's default house style, which uses the Liberation fonts. They cannot change the job's page settings, markings or page numbers. A style that brings pages of another size is refused. **A style is code:** it can read and write any file that the user running Sheetfed can. Use only styles that you trust. See [decision 0028](docs/decisions/0028-styles-as-data.md).
+- Sheetfed uses the DocBook XSL stylesheets for XSLT 1.0, not their successor xslTNG, whose print output needs a commercial formatter. See [decision 0027](docs/decisions/0027-docbook-xsl-and-fop-not-xsltng.md).
 - `fonts` are added to FOP's fonts. FOP also finds the fonts installed on the computer.
 - A part of the document chooses a marking from `markings.pages` with DocBook's `security` attribute: `<chapter security="annex">`. Only the document and the parts directly inside a set, book or part, such as chapters and appendices, start new pages, so only they can have a different marking.
 - `scripts`, `style`, `allowQuirksMode`, `page.border` and `page.padding` are only for HTML.

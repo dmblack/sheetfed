@@ -61,5 +61,6 @@ This is **not a guarantee**. In particular:
 - The text check compares the PDF with the XSL-FO, not with the DocBook. Text that a stylesheet leaves out, such as with profiling or a template that prints nothing, is not found.
 - If a font is not found, FOP can use the next font in the family list without a warning. The text is embedded and readable, but not in the font that was asked for.
 - Images, included files and other files that the document refers to are not supported yet.
+- A style is XSL, which is code. Saxon lets it write files and read any file that the user running Sheetfed can, including into the PDF. Use only styles that you trust. [Decision 0028](0028-styles-as-data.md) proposes styles given as data.
 - The same bytes need the same job, files, tools, fonts and `target.date`. Another version of Java, Saxon, DocBook XSL or FOP, or another font found by FOP, can give other bytes.
 - Only one style of marking is supported: the same marking at the top and bottom of each page of a part. Marking each page with the highest marking of its content needs another step.
