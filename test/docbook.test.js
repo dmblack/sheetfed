@@ -157,17 +157,27 @@ test('only parts that start new pages can be turned', async () => {
   assert.throws(() => validate({ document: 'document.html', page: { parts: {} }, target: { type: 'pdf' } }), /page\.parts can only be used with a DocBook document/)
 })
 
-test('ids on elements that the DocBook XSL stylesheets or FOP give no place to are published', async () => {
+test('ids that the DocBook XSL stylesheets would put on nothing have regions, and links to them work', async () => {
   // The DocBook XSL stylesheets make a named destination for every id, but put some ids on no element, and FOP makes
   // no destination for a table row's id.
-  const pdf = await run(job(article(`<section xml:id="s"><title xml:id="t">Section</title>
-    <para>A <link xml:id="l" linkend="s">link</link>.<footnote><para xml:id="f">Note.</para></footnote></para>
+  const ids = ['t', 'l', 'x', 'bold', 'outer', 'inner', 'f', 'fp', 'v', 'g', 'h', 'b', 'r1', 'r2', 'caption', 'p', 'm']
+  const input = job(article(`<section xml:id="s"><title xml:id="t">Section</title>
+    <para>A <link xml:id="l" linkend="s">link</link>, <link xml:id="x" xlink:href="https://example.invalid/">out</link>, <emphasis role="bold" xml:id="bold">bold</emphasis>,
+      <emphasis xml:id="outer">outer <emphasis xml:id="inner">inner</emphasis></emphasis>.<footnote xml:id="f"><para xml:id="fp">Note.</para></footnote></para>
     <variablelist><varlistentry><term>Term</term><listitem xml:id="v"><para>Definition.</para></listitem></varlistentry></variablelist>
-    <informaltable><tgroup xml:id="g" cols="1"><thead xml:id="h"><row xml:id="r1"><entry>Head</entry></row></thead>
-      <tbody xml:id="b"><row xml:id="r2"><entry>Cell</entry></row></tbody></tgroup></informaltable>
+    <table><title xml:id="caption">Records</title><tgroup xml:id="g" cols="1"><thead xml:id="h"><row xml:id="r1"><entry>Head</entry></row></thead>
+      <tbody xml:id="b"><row xml:id="r2"><entry>Cell</entry></row></tbody></tgroup></table>
     <formalpara><title>Formal</title><para xml:id="p">Para.</para></formalpara>
-    <simplelist><member xml:id="m">Member</member></simplelist></section>`)))
-  assert.match(pages(pdf)[0], /Definition\.[^]*Cell[^]*Member/)
+    <simplelist><member xml:id="m">Member</member></simplelist>
+    <para>${ids.map((id) => `<link linkend="${id}">to ${id}</link>`).join(', ')}, <xref linkend="t"/>.</para></section>`).replace('<article ', '<article xmlns:xlink="http://www.w3.org/1999/xlink" '))
+  const { pdf, layout } = await publishWithLayout(input, { fop: tools, root, policies: [] })
+  assert.match(pages(pdf)[0], /Definition\.[^]*Cell[^]*Member[^]*to t, to l,[^]*to m, the section\scalled “Section”\./)
+  assert.deepEqual(ids.filter((id) => !layout.regions.some((region) => region.id === id)), [])
+  const printed = wordBoxes(pdf)
+  const region = (id) => layout.regions.find((one) => one.id === id)
+  for (const [id, word] of [['t', 'Section'], ['bold', 'bold,'], ['inner', 'inner.'], ['caption', 'Records'], ['m', 'Member'], ['fp', 'Note.']]) {
+    assert.ok(printed.some((box) => box.word === word && box.page === region(id).page && contains(region(id), box, 4)), `${id} is around "${word}"`)
+  }
 })
 
 test('the ids that Sheetfed adds are not ones that the document has', async () => {

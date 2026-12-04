@@ -16,7 +16,7 @@ import { JobError } from '../job.js'
 // DocBook elements that the DocBook XSL stylesheets print as text inside a line. A role puts an fo:inline around
 // them, and an fo:block around the block elements. Other elements, such as list items and table cells, cannot have
 // a block around them, so they cannot have roles.
-const INLINE = new Set(['abbrev', 'acronym', 'application', 'citation', 'citetitle', 'code', 'command', 'computeroutput',
+export const INLINE = new Set(['abbrev', 'acronym', 'application', 'citation', 'citetitle', 'code', 'command', 'computeroutput',
   'email', 'emphasis', 'envar', 'filename', 'firstterm', 'foreignphrase', 'function', 'guibutton', 'guiicon', 'guilabel',
   'guimenu', 'guimenuitem', 'guisubmenu', 'hardware', 'keycap', 'keycombo', 'keysym', 'link', 'literal', 'markup',
   'option', 'optional', 'parameter', 'phrase', 'productname', 'prompt', 'property', 'quote', 'replaceable', 'subscript',

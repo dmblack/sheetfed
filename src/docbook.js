@@ -5,8 +5,8 @@ import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { BASE_XSL } from './docbook/base.js'
 import { checkImage, IMAGE_PATH } from './docbook/images.js'
-import { checkNames, NAMES_XSL, readNames, readStyles, roleTemplates, stylesXsl } from './docbook/styles.js'
-import { addTurnedPageMasters, findBrokenReferences, readExpectedText, readLaidOutPages, readXml, removeLostDestinations } from './fo.js'
+import { checkNames, INLINE, NAMES_XSL, readNames, readStyles, roleTemplates, stylesXsl } from './docbook/styles.js'
+import { addTurnedPageMasters, findBrokenReferences, readExpectedText, readLaidOutPages, readXml, removeLostDestinations, retargetReferences } from './fo.js'
 import { JobError, refuseAll } from './job.js'
 import { readRegions } from './layout.js'
 import { readPdf } from './pdf.js'
@@ -98,7 +98,7 @@ export async function publishDocBook(job, { tools, read, marks, signal, layout =
     refuseAll('The DocBook stylesheets reported problems', stylesheetProblems(transformed))
 
     // The page count in "N / M" is the last page of an empty block at the end of the document.
-    let fo = removeLostDestinations(fixSpaces(await readFile(file('document.fo'), 'utf8')))
+    let fo = retargetReferences(removeLostDestinations(fixSpaces(await readFile(file('document.fo'), 'utf8'))), document.parents)
     if (turned.length) fo = addTurnedPageMasters(fo, TURNED)
     const end = fo.lastIndexOf('</fo:flow>')
     if (end < 0) throw new Error('The DocBook stylesheets made no pages.')
@@ -378,8 +378,30 @@ ${Object.entries(params).map(([name, value]) => `  <xsl:param name="${name}">${v
   <!-- Pages are numbered from 1 at the first page to the last, so that every page number is the page in the PDF. -->
   <xsl:template name="page.number.format">1</xsl:template>
   <xsl:template name="initial.page.number">auto</xsl:template>
-  <!-- The DocBook XSL stylesheets put the id of an inline image on nothing, so it could not be found. -->
-  <xsl:template match="d:inlinemediaobject[@xml:id]"><fo:inline id="{@xml:id}"><xsl:apply-imports/></fo:inline></xsl:template>
+  <!-- The DocBook XSL stylesheets put the ids of some elements inside a line on nothing, such as those of links, bold
+       text and inline images, so the part could not be found on the page. If what one of them makes does not have its
+       id, the id is put on the one element it made, or on an inline around what it made. Block elements cannot be
+       handled this way, because some of their templates add attributes to the element that their caller made. -->
+  <xsl:template match="${[...INLINE, 'inlinemediaobject', 'para', 'simpara', 'member', 'listitem', 'thead', 'tbody', 'tfoot', 'footnote'].map((name) => `d:${name}[@xml:id]`).join(' | ')}" priority="10">
+    <xsl:variable name="id" select="string(@xml:id)"/>
+    <xsl:variable name="made"><xsl:next-match/></xsl:variable>
+    <xsl:choose>
+      <xsl:when test="$made//*[@id = $id] or not($made/node()[self::* or normalize-space()])"><xsl:copy-of select="$made/node()"/></xsl:when>
+      <xsl:when test="count($made/*) = 1 and not($made/*/@id) and not($made/text()[normalize-space()])">
+        <xsl:for-each select="$made/*"><xsl:copy><xsl:attribute name="id"><xsl:value-of select="$id"/></xsl:attribute><xsl:copy-of select="@*|node()"/></xsl:copy></xsl:for-each>
+      </xsl:when>
+      <xsl:when test="$made/*[self::fo:block or self::fo:block-container or self::fo:table or self::fo:table-and-caption or self::fo:list-block]"><fo:block id="{$id}"><xsl:copy-of select="$made/node()"/></fo:block></xsl:when>
+      <xsl:otherwise><fo:inline id="{$id}"><xsl:copy-of select="$made/node()"/></fo:inline></xsl:otherwise>
+    </xsl:choose>
+  </xsl:template>
+  <!-- A title is printed in the contents and running headers too, but with anchors only where it heads its part. -->
+  <xsl:template match="d:title[@xml:id] | d:subtitle[@xml:id]" mode="title.markup">
+    <xsl:param name="allow-anchors" select="0"/>
+    <xsl:choose>
+      <xsl:when test="$allow-anchors != 0"><fo:inline id="{@xml:id}"><xsl:apply-imports><xsl:with-param name="allow-anchors" select="$allow-anchors"/></xsl:apply-imports></fo:inline></xsl:when>
+      <xsl:otherwise><xsl:apply-imports><xsl:with-param name="allow-anchors" select="$allow-anchors"/></xsl:apply-imports></xsl:otherwise>
+    </xsl:choose>
+  </xsl:template>
   <!-- They do not give FOP an image's text alternative either, which FOP needs for a tagged PDF. -->
   <xsl:template match="d:imagedata">
     <xsl:variable name="object" select="ancestor::*[self::d:mediaobject or self::d:inlinemediaobject][1]"/>

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fixSpaces } from '../src/docbook.js'
-import { addTurnedPageMasters, findBrokenReferences, readExpectedText, readLaidOutPages, readXml, removeLostDestinations } from '../src/fo.js'
+import { addTurnedPageMasters, findBrokenReferences, readExpectedText, readLaidOutPages, readXml, removeLostDestinations, retargetReferences } from '../src/fo.js'
 
 const FO = 'xmlns:fo="http://www.w3.org/1999/XSL/Format"'
 
@@ -91,4 +91,16 @@ test('named destinations for ids that no element has are removed, however the na
   assert.equal(removeLostDestinations(fo), `<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format" ${fox}><fo:block id="kept">
     <fox:destination internal-destination="kept"/>
     <fox:destination ${fox} internal-destination="kept"/></fo:block></fo:root>`)
+})
+
+test('links and page numbers to ids that the XSL-FO has no place for go to the nearest element around them', () => {
+  const parents = new Map([['section', null], ['title', 'section'], ['body', 'table'], ['table', 'section'], ['row', 'body']])
+  const fo = `<fo:block id="section"><fo:table><fo:table-body><fo:table-row id="row"/></fo:table-body></fo:table>
+    <fo:basic-link internal-destination="title">a</fo:basic-link><fo:page-number-citation ref-id="row"/>
+    <fo:basic-link internal-destination="section">b</fo:basic-link><fo:page-number-citation ref-id="unknown"/>
+    <fox:destination internal-destination="title"/></fo:block>`
+  assert.equal(retargetReferences(fo, parents), `<fo:block id="section"><fo:table><fo:table-body><fo:table-row id="row"/></fo:table-body></fo:table>
+    <fo:basic-link internal-destination="section">a</fo:basic-link><fo:page-number-citation ref-id="section"/>
+    <fo:basic-link internal-destination="section">b</fo:basic-link><fo:page-number-citation ref-id="unknown"/>
+    <fox:destination internal-destination="title"/></fo:block>`)
 })

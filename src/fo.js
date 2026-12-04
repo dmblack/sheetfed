@@ -195,8 +195,30 @@ export function findBrokenReferences(fo) {
  * nothing is printed differently. Page numbers and links inside the document are kept, and checked.
  */
 export function removeLostDestinations(fo) {
-  // FOP 2.10 makes no destination for the id of a table row or of a table's header, footer or body.
-  const ids = new Set([...fo.matchAll(/<fo:(?!table-(?:row|header|footer|body)[\s>/])[^>]*?\sid="([^"]*)"/g)].map(([, id]) => id))
+  const ids = placedIds(fo)
   // Saxon can declare the namespace on the element itself, before internal-destination.
   return fo.replace(/<fox:destination\b[^>]*?\sinternal-destination="([^"]*)"[^>]*\/>/g, (tag, id) => (ids.has(id) ? tag : ''))
 }
+
+/**
+ * Points each link, page number and bookmark that refers to an id of the document that the XSL-FO has no place for
+ * to the nearest element around it that has one. The DocBook XSL stylesheets put some ids on no element, such as
+ * those of titles, links and table bodies, so a link to them in a valid document would go nowhere. A title's section
+ * starts where the title does, but a page number can be that of the element around it. parents is a Map from each
+ * id of the document to the nearest id around it. A reference to an id that is not in the document is not changed,
+ * so that it is still found.
+ */
+export function retargetReferences(fo, parents) {
+  const ids = placedIds(fo)
+  const placed = (id) => {
+    let at = id
+    while (at !== null && at !== undefined && !ids.has(at)) at = parents.get(at)
+    return at ?? id
+  }
+  return fo.replace(/(<fo:(?:basic-link|page-number-citation|page-number-citation-last|bookmark)\b[^>]*?\s(?:internal-destination|ref-id)=")([^"]*)"/g,
+    (all, start, id) => (parents.has(id) && !ids.has(id) ? `${start}${placed(id)}"` : all))
+}
+
+// The ids that FOP can find in the XSL-FO. FOP 2.10 makes no destination for the id of a table row or of a table's
+// header, footer or body.
+const placedIds = (fo) => new Set([...fo.matchAll(/<fo:(?!table-(?:row|header|footer|body)[\s>/])[^>]*?\sid="([^"]*)"/g)].map(([, id]) => id))

@@ -51,7 +51,8 @@ Images are placed where FOP laid them out, and belong to their part in the same 
 This is a guard rail, **not a guarantee**:
 
 - A region is the box around its glyphs, not the exact shape of the text. Regions of parts next to each other can overlap where lines are uneven. A line's glyph box is an estimate of the font's height, and can differ from another reader's by a little.
-- Text in headers and footers, and text without any id around it, has no region.
+- Text in headers and footers, and text without any id around it, has no region. An id on an element that prints no text, such as an empty `anchor`, has no region either.
+- Sheetfed keeps the ids that the DocBook XSL stylesheets would put on nothing for titles, inline elements and a few block elements (see [decision 0026](0026-publish-docbook-with-apache-fop.md), step 5). An id on another element that the stylesheets drop has a region only through the ids inside it; the tests found none left.
 - Generated text, such as a chapter's number, a list's labels or a contents entry, belongs to the part that it is printed for. Contents entries belong to the document, not to the parts they name.
 - A stylesheet that moves text to another part of the XSL-FO, or prints it in another order, can give it to another part. The text check still finds missing and repeated text ([decision 0024](0024-check-the-finished-pdf.md)).
 - Regions are upright boxes. A table turned with `orient="land"` gives boxes around its turned lines.
