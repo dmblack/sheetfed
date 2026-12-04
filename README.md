@@ -1,30 +1,55 @@
 # Sheetfed
 
-Publishes an HTML document to PDF with headless Chromium™.
+Publishes a DocBook 5 document to PDF with Apache™ FOP, or an HTML document with headless Chromium™.
 
-It is a thin layer with no npm dependencies. The caller supplies everything else: the browser, document, fonts, stylesheets, layout scripts, attachments and PDF tools. It knows nothing about where the document came from or what it contains.
+It is a thin layer with no npm dependencies. The caller supplies everything else: the publishing tools or browser, document, fonts, stylesheets, layout scripts, attachments and PDF tools. It knows nothing about where the document came from or what it contains.
 
 Sheetfed only publishes. It does not convert source content, or store, archive or otherwise manage documents. See the [mission](docs/mission.md) for its scope and why it exists.
 
-**Status:** working prototype. All tests pass on Linux with Node 26, using Debian's `chromium` and `chromium-headless-shell` 156.0.8078.114. The job format may change. See the [design decisions](docs/decisions/README.md) and [release checklist](docs/release-checklist.md).
+**Status:** working prototype. All tests pass on Linux with Node 26, using Debian's `chromium` and `chromium-headless-shell` 156.0.8078.114, and Debian's FOP 2.10, Saxon HE 9.9, Jing 20181222 and DocBook XSL 1.79.2. The job format may change. See the [design decisions](docs/decisions/README.md) and [release checklist](docs/release-checklist.md).
 
 ## Use
 
+A job whose document ends in `.xml` or `.dbk` is DocBook, and needs `--tools`. Any other document is HTML, and needs `--browser`.
+
 ```sh
-node src/cli.js examples/basic/job.json out.pdf --browser /usr/bin/chromium
+node src/cli.js report/job.json out.pdf --tools ci/tools.json            # DocBook
+node src/cli.js examples/basic/job.json out.pdf --browser /usr/bin/chromium   # HTML
 ```
 
 ```js
+import { readFileSync } from 'node:fs'
 import { chromium } from './src/chromium.js'
+import { fop } from './src/fop.js'
 import { publish } from './src/publish.js'
 
 const pdf = await publish(job, {
-  browser: chromium('/usr/bin/chromium'), // required
+  fop: fop(JSON.parse(readFileSync('ci/tools.json'))),    // required for DocBook
+  browser: chromium('/usr/bin/chromium'),                 // required for HTML
   root: './examples/basic',               // required; job paths cannot leave this folder
   files: {},                              // optional; other files by name, as paths or contents
   finishers: []                           // optional
 })
 ```
+
+## DocBook
+
+Sheetfed checks a DocBook 5 document against the DocBook schema, turns it into XSL-FO with the DocBook XSL stylesheets, and lays it out once with FOP. It refuses the job if any tool reports a problem, then checks the finished PDF: every font must be embedded, all the text must be printed once and be seen, and each page must show its marking and page number, with nothing else in its margins. See [decision 0026](docs/decisions/0026-publish-docbook-with-apache-fop.md).
+
+The tools are given in a JSON file. [ci/tools.json](ci/tools.json) has the paths of Debian's packages: `default-jre-headless docbook-xsl-ns docbook5-xml fop jing libsaxonhe-java`.
+
+```json
+{ "java": "/usr/bin/java", "saxon": "/usr/share/java/Saxon-HE.jar", "jing": "/usr/bin/jing", "fop": "/usr/bin/fop",
+  "docbookXsl": "/usr/share/xml/docbook/stylesheet/docbook-xsl-ns",
+  "docbookRng": "/usr/share/xml/docbook/schema/rng/5.0/docbook.rng" }
+```
+
+- `page` gives the size, orientation, margins and page numbers, as for HTML. The markings are printed in the top and bottom margins, and the page number as "N / M" at the bottom right.
+- `styles` are XSL stylesheets that customise the DocBook XSL stylesheets, such as their [parameters](https://docbook.sourceforge.net/release/xsl/current/doc/fo/). They are imported in order, after Sheetfed's default house style, which uses the Liberation fonts. They cannot change the page, markings or page numbers.
+- `fonts` are added to FOP's fonts. FOP also finds the fonts installed on the computer.
+- A part of the document chooses a marking from `markings.pages` with DocBook's `security` attribute: `<chapter security="annex">`. Only the document and the parts directly inside a set, book or part, such as chapters and appendices, start new pages, so only they can have a different marking.
+- `scripts`, `style`, `allowQuirksMode`, `page.border` and `page.padding` are only for HTML.
+- Images and other files that the document refers to are not supported yet.
 
 ## Running and stopping
 
@@ -293,10 +318,10 @@ Treat byte-identical output as something to test for a fixed setup. Compare the 
 
 ## Test
 
-The tests need Poppler (`pdftotext`, `pdftoppm` and `pdfinfo`).
+The tests need Poppler (`pdftotext`, `pdftoppm` and `pdfinfo`) and the DocBook tools, given as a JSON file of their paths.
 
 ```sh
-BROWSER=/usr/bin/chromium npm test
+BROWSER=/usr/bin/chromium FOP_TOOLS=ci/tools.json npm test
 ```
 
 Run the tests on each browser you support, because these are different programs:
@@ -309,11 +334,12 @@ Run the tests on each browser you support, because these are different programs:
 ```sh
 git config core.hooksPath .githooks
 git config sheetfed.browsers "/usr/bin/chromium /path/to/chromium-headless-shell"
+git config sheetfed.tools ci/tools.json
 ```
 
 It is skipped for commits that only change documentation, and on `wip/*` branches. To skip it once, use `git commit --no-verify`.
 
-The tests cover the command, library, content check and page layout. The layout tests read the finished PDFs and look for missing, repeated, hidden or overlapping text. They also include deliberate mistakes to check that these problems can be found. pdf-lib and Ghostscript are not in the automated tests and were only checked by hand.
+The tests cover the command, library, content check, page layout and DocBook publishing. The layout tests read the finished PDFs and look for missing, repeated, hidden or overlapping text. They also include deliberate mistakes to check that these problems can be found. pdf-lib and Ghostscript are not in the automated tests and were only checked by hand.
 
 ## Develop, build and release
 

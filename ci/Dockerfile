@@ -4,6 +4,7 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     binutils chromium chromium-headless-shell chromium-sandbox \
     fonts-dejavu-core fonts-freefont-ttf fonts-liberation poppler-utils \
+    default-jre-headless docbook-xsl-ns docbook5-xml fop jing libsaxonhe-java \
   && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 RUN chown node:node /app

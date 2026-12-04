@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/publish.js",
     "./chromium": "./src/chromium.js",
+    "./fop": "./src/fop.js",
     "./markings": "./src/markings/markings.js"
   },
   "bin": {

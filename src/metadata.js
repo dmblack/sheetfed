@@ -1,15 +1,16 @@
 import { readPdf } from './pdf.js'
 
 /**
- * Describes how a PDF was made, briefly. "full" records the files' names, hashes and the page and marking
+ * Describes how a PDF was made, briefly. For DocBook, tools names the versions of FOP, Saxon, DocBook XSL and Java. "full" records the files' names, hashes and the page and marking
  * settings. "minimal" records only the versions and the files' hashes. Names are those the job uses, never
  * paths on this machine.
  */
-export function describe(job, { version, browser, hashes }) {
+export function describe(job, { version, browser, tools, hashes }) {
   const minimal = job.metadata === 'minimal'
   const file = (path) => (minimal ? '' : `${path} `) + `sha256:${hashes.get(path)}`
-  const details = { sheetfed: version, browser, document: file(job.document) }
+  const details = { sheetfed: version, ...(tools ? { tools } : { browser }), document: file(job.document) }
   for (const name of ['styles', 'scripts']) if (job[name]?.length) details[name] = job[name].map(file)
+  if (tools && job.fonts?.length) details.fonts = job.fonts.map(({ source }) => file(source))
   if (!minimal) {
     if (job.page) details.page = job.page
     if (job.markings) details.markings = job.markings

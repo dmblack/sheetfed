@@ -3,6 +3,8 @@
 # Turn it on once per clone:   git config core.hooksPath .githooks
 # Choose the browsers:         git config sheetfed.browsers "/usr/bin/chromium /path/to/chromium-headless-shell"
 #                              (or set SHEETFED_BROWSERS, which takes priority)
+# Choose the DocBook tools:    git config sheetfed.tools ci/tools.json
+#                              (a JSON file of their paths, or set SHEETFED_TOOLS, which takes priority)
 # Skipped for commits that only change documentation, and on wip/* branches.
 # To skip it once:             git commit --no-verify
 set -eu
@@ -26,6 +28,10 @@ browsers="${SHEETFED_BROWSERS:-$(git config --get sheetfed.browsers || true)}"
 for browser in $browsers; do
   [ -x "$browser" ] || stop "the browser $browser cannot be run."
 done
+tools="${SHEETFED_TOOLS:-$(git config --get sheetfed.tools || true)}"
+[ -n "$tools" ] || stop 'no DocBook tools to test with. Set them with git config sheetfed.tools ci/tools.json.'
+[ -f "$tools" ] || stop "the DocBook tools file $tools does not exist."
+tools="$(cd "$(dirname "$tools")" && pwd)/$(basename "$tools")"
 
 # Test the staged files, not the working folder, which can contain changes that are not being committed.
 snapshot="$(mktemp -d "${TMPDIR:-/tmp}/sheetfed-commit-XXXXXX")"
@@ -36,5 +42,5 @@ unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
 
 for browser in $browsers; do
   printf 'Testing the commit with %s\n' "$browser" >&2
-  BROWSER="$browser" node --test --test-timeout=30000 --test-reporter=dot >&2 || stop "tests failed with $browser."
+  BROWSER="$browser" FOP_TOOLS="$tools" node --test --test-timeout=30000 --test-reporter=dot >&2 || stop "tests failed with $browser."
 done

@@ -4,6 +4,13 @@ import { posix, resolve, sep } from 'node:path'
 /** The job itself is wrong. Retrying it unchanged will not help. */
 export class JobError extends Error {}
 
+/** Refuses the job with up to 10 of its problems, if it has any. */
+export function refuseAll(title, problems, note = '') {
+  if (!problems.length) return
+  const more = problems.length > 10 ? `\n  and ${problems.length - 10} more` : ''
+  throw new JobError(`${title}:\n  ${problems.slice(0, 10).join('\n  ')}${more}${note ? `\n${note}` : ''}`)
+}
+
 const PAGE_VALUE = /^[\w.#%(), -]+$/
 // Unknown fields are errors: a misspelt "markings" must not produce an unmarked document.
 function only(value, where, ...keys) {

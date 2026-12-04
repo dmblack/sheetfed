@@ -5,14 +5,17 @@ import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { chromium } from './chromium.js'
-import { createMarkings, environmentPolicy, JobError, PolicyError, publish } from './publish.js'
+import { fop } from './fop.js'
+import { createMarkings, environmentPolicy, isDocBook, JobError, PolicyError, publish } from './publish.js'
 import { VERSION } from './version.js'
 
 
-const HELP = `Usage: sheetfed <job.json> <output.pdf> --browser <path> [options]
+const HELP = `Usage: sheetfed <job.json> <output.pdf> --tools <tools.json> [options]   (DocBook: .xml or .dbk)
+       sheetfed <job.json> <output.pdf> --browser <path> [options]      (HTML)
 
 Use - as the output to write the PDF to standard output. Messages go to standard error.
 
+  --tools <file>        JSON with the paths of java, saxon, jing, fop, docbookXsl and docbookRng
   --browser <path>      Chromium or chromium-headless-shell
   --file <name>=<path>  Supply a file from outside the job folder. Repeat to add more.
   --markings <module>   Replace the markings with a function, or restyle them with { style, maxLength }
@@ -44,6 +47,7 @@ function readArguments() {
       allowPositionals: true,
       options: {
         browser: { type: 'string' },
+        tools: { type: 'string' },
         file: { type: 'string', multiple: true, default: [] },
         finish: { type: 'string', multiple: true, default: [] },
         markings: { type: 'string' },
@@ -97,6 +101,20 @@ function loadMarkings(file) {
   }
 }
 
+async function readTools(file) {
+  let paths
+  try {
+    paths = JSON.parse(await readFile(file, 'utf8'))
+  } catch (error) {
+    throw new UsageError(`Cannot read tools ${file}: ${error.message}`)
+  }
+  try {
+    return fop(paths)
+  } catch (error) {
+    throw new UsageError(`${file}: ${error.message}`)
+  }
+}
+
 function readFiles(values) {
   const files = new Map()
   for (const value of values) {
@@ -126,14 +144,19 @@ async function main() {
   const { values, positionals } = readArguments()
   if (values.help) return console.log(HELP)
   if (values.version) return console.log(VERSION)
-  if (positionals.length !== 2 || !values.browser) throw new UsageError(HELP)
+  if (positionals.length !== 2) throw new UsageError(HELP)
 
   const seconds = Number(values.timeout)
   if (!(seconds > 0 && seconds <= 86_400)) throw new UsageError('--timeout must be from just above 0 to 86400 seconds.')
 
   const [jobFile, output] = positionals
-  const pdf = await publish(await readJob(jobFile), {
-    browser: chromium(values.browser),
+  const job = await readJob(jobFile)
+  const docbook = isDocBook(job)
+  if (docbook && !values.tools) throw new UsageError(`${job.document} is DocBook, so --tools is required.\n\n${HELP}`)
+  if (!docbook && !values.browser) throw new UsageError(`${job.document ?? 'The document'} is HTML, so --browser is required.\n\n${HELP}`)
+  const pdf = await publish(job, {
+    fop: docbook ? await readTools(values.tools) : undefined,
+    browser: docbook ? undefined : chromium(values.browser),
     root: dirname(jobFile),
     files: readFiles(values.file),
     markings: values.markings ? loadMarkings(values.markings) : undefined,

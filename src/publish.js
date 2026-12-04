@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
 import { extname } from 'node:path'
 import { findMissingCharacters } from './characters.js'
+import { publishDocBook } from './docbook.js'
 import { changesPageCounter, findUnsupported } from './features.js'
 import { findLostContent, readPageKinds } from './guard.js'
-import { JobError, reader, validate } from './job.js'
+import { JobError, reader, refuseAll, validate } from './job.js'
 import { environmentPolicy } from './markings/environment-policy.js'
 import { createMarkings } from './markings/markings.js'
 import { addMetadata, describe } from './metadata.js'
@@ -28,9 +29,11 @@ const TYPES = {
 const url = (path) => `${ORIGIN}/${path.split('/').map(encodeURIComponent).join('/')}`
 
 /**
- * Publishes one HTML document and returns the PDF bytes.
+ * Publishes one DocBook 5 document (.xml or .dbk) with Apache FOP, or one HTML document with Chromium, and returns
+ * the PDF bytes.
  *
- * browser    Function that returns a new DevTools connection: { send, on, close }. See chromium.js.
+ * fop        For DocBook: the tools that publish it, from fop() in fop.js. See docbook.js.
+ * browser    For HTML: function that returns a new DevTools connection: { send, on, close }. See chromium.js.
  *            send(method, params, sessionId) returns a promise. on(method, listener) receives event params.
  *            close() ends the browser, rejects unfinished calls and resolves when cleanup is done.
  * root       Folder that every path in the job is relative to and confined to.
@@ -53,8 +56,14 @@ export async function publish(input, { timeout = 120_000, signal, ...options }) 
   }
 }
 
-async function publishJob(input, { browser, root, files, markings = createMarkings(), policies = [environmentPolicy()], finishers = [] }, signal) {
-  if (typeof browser !== 'function' || !root) throw new Error('A browser function and a root folder are required.')
+// DocBook documents are XML. Everything else is HTML.
+export const isDocBook = (job) => /\.(xml|dbk)$/i.test(job?.document ?? '')
+
+async function publishJob(input, { fop, browser, root, files, markings = createMarkings(), policies = [environmentPolicy()], finishers = [] }, signal) {
+  const docbook = isDocBook(input)
+  if (docbook && !fop) throw new Error('This document is DocBook, so the FOP tools are required.')
+  if (!docbook && typeof browser !== 'function') throw new Error('This document is HTML, so a browser function is required.')
+  if (!root) throw new Error('A root folder is required.')
   const job = structuredClone(input)
   validate(job)
   await untilStopped(signal, () => applyPolicies(policies, job))
@@ -62,13 +71,23 @@ async function publishJob(input, { browser, root, files, markings = createMarkin
   requireFinishers(job.target, finishers)
   const read = await reader(root, files)
 
-  const printed = await print(job, { browser, read, marks, signal })
-  let pdf = printed.pdf
-  if (job.target.date) pdf = setDates(pdf, job.target.date)
-  pdf = addMetadata(pdf, {
-    producer: `Sheetfed ${VERSION}; ${printed.browser.product}`,
-    details: describe(job, { version: VERSION, browser: `${printed.browser.product} ${printed.browser.revision}`, hashes: printed.hashes })
-  })
+  let pdf
+  if (docbook) {
+    const published = await untilStopped(signal, () => publishDocBook(job, { tools: fop, read, marks, signal }), 0)
+    pdf = job.target.date ? setFopDates(published.pdf, job.target.date) : published.pdf
+    const tools = `${published.tools.fop}; ${published.tools.saxon}; DocBook XSL ${published.tools.docbookXsl}; Java ${published.tools.java}`
+    pdf = addMetadata(pdf, {
+      producer: `Sheetfed ${VERSION}; ${published.tools.fop}`,
+      details: describe(job, { version: VERSION, tools, hashes: published.hashes })
+    })
+  } else {
+    const printed = await print(job, { browser, read, marks, signal })
+    pdf = job.target.date ? setDates(printed.pdf, job.target.date) : printed.pdf
+    pdf = addMetadata(pdf, {
+      producer: `Sheetfed ${VERSION}; ${printed.browser.product}`,
+      details: describe(job, { version: VERSION, browser: `${printed.browser.product} ${printed.browser.revision}`, hashes: printed.hashes })
+    })
+  }
   for (const { name, run } of finishers) {
     pdf = Buffer.from(await untilStopped(signal, () => run(pdf, structuredClone(job), read, signal)))
     if (!pdf.subarray(0, 5).equals(Buffer.from('%PDF-'))) throw new Error(`Finisher "${name}" did not return a PDF.`)
@@ -343,12 +362,6 @@ async function render(job, { send, on }, read, marks) {
   return { pdf, browser: { product, revision }, hashes }
 }
 
-function refuseAll(title, problems, note = '') {
-  if (!problems.length) return
-  const more = problems.length > 10 ? `\n  and ${problems.length - 10} more` : ''
-  throw new JobError(`${title}:\n  ${problems.slice(0, 10).join('\n  ')}${more}${note ? `\n${note}` : ''}`)
-}
-
 // Runs inside the page. Order: document CSS, then supplied stylesheets.
 async function prepare({ fonts, styles, style }) {
   for (const { family, source, weight = 'normal', style = 'normal' } of fonts) {
@@ -436,6 +449,25 @@ function pageCss({ size, orientation, margins, border, padding, numbers } = {}) 
     numbers && '@bottom-right { content: counter(page) " / " counter(pages); }'
   ]
   return `@page { ${rules.filter(Boolean).join(' ')} }`
+}
+
+// FOP writes the current time and time zone, in the document information and its XMP metadata. Each replacement
+// is the same length, so PDF offsets and stream lengths stay valid.
+function setFopDates(pdf, date) {
+  const digits = date.replace(/\D/g, '')
+  const iso = date.replace('Z', '')
+  let count = 0
+  const changed = pdf.toString('latin1')
+    .replace(/(\/CreationDate \(D:)\d{14}([+-]\d\d'\d\d'|Z)\)/g, (_, key, zone) => {
+      count += 1
+      return `${key}${digits}${zone === 'Z' ? 'Z' : "+00'00'"})`
+    })
+    .replace(/(<xmp:(?:Create|Metadata|Modify)Date>)\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d([+-]\d\d:\d\d|Z)</g, (_, key, zone) => {
+      count += 1
+      return `${key}${iso}${zone === 'Z' ? 'Z' : '+00:00'}<`
+    })
+  if (count !== 3) throw new Error(`Expected 3 PDF dates from FOP but found ${count}.`)
+  return Buffer.from(changed, 'latin1')
 }
 
 // Chromium writes the current time. The replacement is the same length, so PDF offsets stay valid.

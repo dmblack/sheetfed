@@ -78,7 +78,9 @@ export function readPdf(pdf) {
     return found ? Number(found[1]) : null
   }
   function readStream({ dictionary, streamStart }) {
-    const length = Number(/\/Length (\d+)/.exec(dictionary)?.[1] ?? fail('a stream has no length'))
+    // Chromium writes the length in the stream's dictionary. FOP writes it as a separate object.
+    const found = /\/Length\s+(\d+)(\s+0\s+R)?/.exec(dictionary) ?? fail('a stream has no length')
+    const length = Number(found[2] ? readObject(Number(found[1])).dictionary.trim() : found[1])
     const bytes = pdf.subarray(streamStart, streamStart + length)
     if (!/\/Filter/.test(dictionary)) return bytes.toString('latin1')
     if (!/\/Filter\s*\/FlateDecode/.test(dictionary)) fail('its content uses a different type of compression')

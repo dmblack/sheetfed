@@ -54,6 +54,22 @@ test('each kind of failure has its own exit code and leaves no PDF', async () =>
   assert.equal(existsSync(output), false)
 })
 
+test('a DocBook job needs --tools, and is published with them', async () => {
+  assert.ok(process.env.FOP_TOOLS, 'Set FOP_TOOLS to a JSON file with the paths of the DocBook tools.')
+  writeFileSync(path('article.xml'), '<?xml version="1.0" encoding="UTF-8"?><article xmlns="http://docbook.org/ns/docbook" version="5.0"><title>T</title><para>From DocBook.</para></article>')
+  writeFileSync(path('docbook.json'), JSON.stringify({ document: 'article.xml', markings: { classification: 'OFFICIAL' }, page: { margins: '20mm' }, target: { type: 'pdf' } }))
+  const without = await run([path('docbook.json'), path('docbook.pdf'), '--browser', browser])
+  assert.equal(without.code, 2)
+  assert.match(without.err, /article\.xml is DocBook, so --tools is required/)
+  writeFileSync(path('tools.json'), '{"fop": "/usr/bin/fop"}')
+  const missing = await run([path('docbook.json'), path('docbook.pdf'), '--tools', path('tools.json')])
+  assert.deepEqual([missing.code, missing.err.trim()], [2, `${path('tools.json')}: The FOP tools need a path for saxon.`])
+  const published = await run([path('docbook.json'), '-', '--tools', resolve(process.env.FOP_TOOLS)])
+  assert.equal(published.code, 0, published.err)
+  assert.equal(published.out.subarray(0, 5).toString(), '%PDF-')
+  assert.equal(existsSync(path('docbook.pdf')), false)
+})
+
 test('help and version go to standard output', async () => {
   const help = await run(['--help'])
   assert.deepEqual([help.code, help.err], [0, ''])

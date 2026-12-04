@@ -1,0 +1,149 @@
+/**
+ * Reads what Sheetfed needs from the XSL-FO that it gives Apache FOP, and from FOP's intermediate format (the
+ * laid-out pages). Both are written by tools, not people, so this reads only well-formed XML without a DTD, and
+ * stops with an error on anything else, so that a check cannot be skipped.
+ */
+
+const NAME = /^[A-Za-z_][\w.-]*(?::[A-Za-z_][\w.-]*)?$/
+const ENTITIES = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" }
+
+function decode(text) {
+  return text.replace(/&(#x[0-9A-Fa-f]+|#\d+|\w+);/g, (match, name) => {
+    if (name[0] === '#') return String.fromCodePoint(parseInt(name.slice(name[1] === 'x' ? 2 : 1), name[1] === 'x' ? 16 : 10))
+    if (!(name in ENTITIES)) throw new Error(`The XML uses an unknown entity: ${match}`)
+    return ENTITIES[name]
+  })
+}
+
+/**
+ * Calls open(name, attributes, at), text(text) and close(name) for each part of the XML, in order. Names keep
+ * their prefixes, such as fo:block. at is where a new attribute could be added to the tag, in the source. Comments
+ * and processing instructions are skipped.
+ */
+export function readXml(source, { open = () => {}, text = () => {}, close = () => {} }) {
+  const fail = (what) => { throw new Error(`The XML cannot be read: ${what}.`) }
+  const stack = []
+  let at = 0
+  while (at < source.length) {
+    const tag = source.indexOf('<', at)
+    if (tag === -1) {
+      if (source.slice(at).trim()) fail('there is text after the end')
+      break
+    }
+    if (tag > at) {
+      if (!stack.length) {
+        if (source.slice(at, tag).trim()) fail('there is text outside the root element')
+      } else text(decode(source.slice(at, tag)))
+    }
+    if (source.startsWith('<!--', tag)) {
+      at = source.indexOf('-->', tag) + 3
+      if (at === 2) fail('a comment is not closed')
+      continue
+    }
+    if (source.startsWith('<?', tag)) {
+      at = source.indexOf('?>', tag) + 2
+      if (at === 1) fail('a processing instruction is not closed')
+      continue
+    }
+    if (source.startsWith('<!', tag)) fail('it has a DTD or CDATA section')
+    const end = findTagEnd(source, tag) ?? fail('a tag is not closed')
+    const body = source.slice(tag + 1, end)
+    at = end + 1
+    if (body.startsWith('/')) {
+      const name = body.slice(1).trim()
+      if (stack.pop() !== name) fail(`</${name}> does not match its opening tag`)
+      close(name)
+      continue
+    }
+    const empty = body.endsWith('/')
+    const inside = empty ? body.slice(0, -1) : body
+    const name = /^[^\s/>]+/.exec(inside)?.[0] ?? fail('a tag has no name')
+    if (!NAME.test(name)) fail(`a tag has an invalid name: ${name}`)
+    const attributes = {}
+    const rest = inside.slice(name.length)
+    const pattern = /\s+([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y
+    let position = 0
+    for (let found; (found = pattern.exec(rest));) {
+      attributes[found[1]] = decode(found[2] ?? found[3])
+      position = pattern.lastIndex
+    }
+    if (rest.slice(position).trim()) fail(`<${name}> has attributes in an unexpected format`)
+    stack.push(name)
+    open(name, attributes, empty ? end - 1 : end)
+    if (empty) {
+      stack.pop()
+      close(name)
+    }
+  }
+  if (stack.length) fail(`<${stack.at(-1)}> is not closed`)
+}
+
+// The end of a tag, outside quoted attribute values.
+function findTagEnd(source, from) {
+  let quote = null
+  for (let at = from + 1; at < source.length; at += 1) {
+    const character = source[at]
+    if (quote) {
+      if (character === quote) quote = null
+    } else if (character === '"' || character === "'") quote = character
+    else if (character === '>') return at
+  }
+  return null
+}
+
+// FO elements that are not drawn on the pages, or whose text FOP replaces. Headers and footers (static content) are
+// checked on their own: each sequence has them for several kinds of page, and each page shows one kind.
+const NOT_PRINTED = new Set(['fo:layout-master-set', 'fo:declarations', 'fo:bookmark-tree', 'fo:title', 'fo:marker', 'fo:static-content'])
+// FO elements that FOP does not tag on their own, so their text belongs to the element around them.
+const UNTAGGED = new Set(['fo:wrapper', 'fo:character'])
+
+/**
+ * Returns the text that the pages must show, as the text check expects it: [[element, text, flags]].
+ * Each piece is the text of one FO element that FOP tags, without the text of the elements inside it. element
+ * describes where it is, by the nearest id. Headers and footers are left out.
+ */
+export function readExpectedText(fo) {
+  const pieces = []
+  const stack = []
+  readXml(fo, {
+    open(name, attributes) {
+      const parent = stack.at(-1)
+      stack.push({
+        name,
+        id: attributes.id ?? parent?.id ?? null,
+        ignored: NOT_PRINTED.has(name) || parent?.ignored === true,
+        text: '',
+        // The element whose piece this element's text is part of.
+        owner: UNTAGGED.has(name) && parent ? (parent.owner ?? parent) : null
+      })
+    },
+    text(text) {
+      const entry = stack.at(-1)
+      if (entry && !entry.ignored) (entry.owner ?? entry).text += text
+    },
+    close() {
+      const entry = stack.pop()
+      if (entry.ignored || entry.owner || !entry.text.trim()) return
+      const where = entry.id ? `${entry.name.replace(/^fo:/, '')} in ${entry.id}` : entry.name.replace(/^fo:/, '')
+      pieces.push([where, entry.text, []])
+    }
+  })
+  return pieces
+}
+
+/**
+ * Returns the laid-out pages in FOP's intermediate format, in order: [{ sequence, ids }]. sequence numbers the
+ * page sequence that the page belongs to, from 0. ids are the ids of the elements that start on the page.
+ */
+export function readLaidOutPages(intermediate) {
+  const pages = []
+  let sequence = -1
+  readXml(intermediate, {
+    open(name, attributes) {
+      if (name === 'page-sequence') sequence += 1
+      else if (name === 'page') pages.push({ sequence, ids: [] })
+      else if (name === 'id' && attributes.name && pages.length) pages.at(-1).ids.push(attributes.name)
+    }
+  })
+  return pages
+}
