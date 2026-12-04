@@ -34,12 +34,17 @@ function required(value, where) {
   text(value, where)
 }
 
+// DocBook documents are XML. Everything else is HTML.
+export const isDocBook = (job) => /\.(xml|dbk)$/i.test(job?.document ?? '')
+
 export function validate(job) {
   only(job, 'job', 'document', 'allowQuirksMode', 'metadata', 'fonts', 'styles', 'style', 'scripts', 'page', 'markings', 'target')
   required(job?.document, 'document')
   if (![undefined, true, false].includes(job.allowQuirksMode)) throw new JobError('Invalid allowQuirksMode.')
   if (![undefined, 'full', 'minimal'].includes(job.metadata)) throw new JobError('metadata must be "full" or "minimal".')
-  for (const name of ['styles', 'scripts']) list(job[name], name).forEach((path) => required(path, name))
+  // For DocBook, styles are data that docbook/styles.js checks. For HTML, they are CSS files.
+  if (!isDocBook(job)) list(job.styles, 'styles').forEach((path) => required(path, 'styles'))
+  list(job.scripts, 'scripts').forEach((path) => required(path, 'scripts'))
   for (const font of list(job.fonts, 'fonts')) {
     only(font, 'font', 'family', 'source', 'weight', 'style')
     required(font?.family, 'font.family')
@@ -52,10 +57,18 @@ export function validate(job) {
     text(name, 'style name', /^[a-z][A-Za-z0-9]*$/)
     required(value, `style.${name}`)
   }
-  only(job.page, 'page', 'size', 'orientation', 'margins', 'border', 'padding', 'numbers')
+  only(job.page, 'page', 'size', 'orientation', 'margins', 'border', 'padding', 'numbers', 'parts')
   for (const name of ['size', 'margins', 'border', 'padding']) text(job.page?.[name], `page.${name}`, PAGE_VALUE)
   text(job.page?.orientation, 'page.orientation', /^(portrait|landscape)$/)
   if (![undefined, true, false].includes(job.page?.numbers)) throw new JobError('Invalid page.numbers.')
+  // Parts of a DocBook document, by xml:id, that are printed with the page turned the other way.
+  if (job.page?.parts !== undefined && !isDocBook(job)) throw new JobError('page.parts can only be used with a DocBook document.')
+  only(job.page?.parts, 'page.parts', ...Object.keys(job.page?.parts ?? {}))
+  for (const [id, part] of Object.entries(job.page?.parts ?? {})) {
+    only(part, `page.parts.${id}`, 'orientation')
+    required(part.orientation, `page.parts.${id}.orientation`)
+    text(part.orientation, `page.parts.${id}.orientation`, /^(portrait|landscape)$/)
+  }
   only(job.markings, 'markings', ...Object.keys(job.markings ?? {})) // The marking function checks the fields.
   only(job.target, 'target', 'type', 'date', 'attachments')
   if (job.target?.type !== 'pdf') throw new JobError('target.type must be "pdf".')

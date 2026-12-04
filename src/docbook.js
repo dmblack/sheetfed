@@ -1,11 +1,14 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { BASE_XSL } from './docbook/base.js'
-import { findBrokenReferences, readExpectedText, readLaidOutPages, readXml } from './fo.js'
+import { checkImage, IMAGE_PATH } from './docbook/images.js'
+import { checkNames, NAMES_XSL, readNames, readStyles, roleTemplates, stylesXsl } from './docbook/styles.js'
+import { addTurnedPageMasters, findBrokenReferences, readExpectedText, readLaidOutPages, readXml, removeLostDestinations } from './fo.js'
 import { JobError, refuseAll } from './job.js'
+import { readRegions } from './layout.js'
 import { readPdf } from './pdf.js'
 import { matchText } from './text.js'
 import { findHiddenText } from './visible.js'
@@ -29,16 +32,21 @@ const MARKING_STYLE = new Set(['color', 'font-family', 'font-size', 'font-weight
 const GENERIC = { serif: 'Liberation Serif', 'sans-serif': 'Liberation Sans', monospace: 'Liberation Mono' }
 
 /**
- * Publishes a DocBook 5 document with Apache FOP and returns { pdf, tools, hashes }. The document is checked against
+ * Publishes a DocBook 5 document with Apache FOP and returns { pdf, tools, hashes }, and layout if asked for (see
+ * publishWithLayout in publish.js). The document is checked against
  * the DocBook schema, turned into XSL-FO by the DocBook XSL stylesheets with Sheetfed's layout, and laid out once by
  * FOP. The PDF is then checked against what FOP was asked to print.
  *
  * tools   From fop() in fop.js, or the same functions supplied another way.
  * read    Reads a file the job names.
- * marks   The markings, from the marking function: { page name: { box: style } }, or null.
+ * marks        The markings, from the marking function: { page name: { box: style } }, or null.
+ * layout       Whether to find where each part of the document with an id is printed.
+ * stylesheets  XSL stylesheets from the caller, as trusted code: [Uint8Array]. They are imported after the job's
+ *              styles.
  */
-export async function publishDocBook(job, { tools, read, marks, signal }) {
+export async function publishDocBook(job, { tools, read, marks, signal, layout = false, stylesheets = [] }) {
   refuseHtmlSettings(job)
+  const styles = readStyles(job.styles)
   const hashes = new Map()
   const load = async (path) => {
     const bytes = await read(path)
@@ -48,28 +56,50 @@ export async function publishDocBook(job, { tools, read, marks, signal }) {
   const source = decodeUtf8(job.document, await load(job.document))
   const document = prepareDocument(source, marks)
   const page = pageGeometry(job.page)
+  const turned = turnedParts(job.page?.parts, page, document)
   const versions = await tools.versions(signal)
 
   const folder = await mkdtemp(join(tmpdir(), 'sheetfed-docbook-'))
   try {
     const file = (name) => join(folder, name)
-    await writeFile(file('document.xml'), document.text)
-    const invalid = await tools.validate(file('document.xml'), signal)
+    // The document and its images are in a folder of their own, so that an image cannot replace Sheetfed's files.
+    await mkdir(file('document'))
+    const source = file('document/document.xml')
+    await writeFile(source, document.text)
+    const unusable = []
+    for (const path of document.images) {
+      const bytes = await load(path)
+      unusable.push(...checkImage(path, bytes))
+      await mkdir(dirname(file(`document/${path}`)), { recursive: true })
+      await writeFile(file(`document/${path}`), bytes)
+    }
+    refuseAll('Some images cannot be used', unusable)
+    const invalid = await tools.validate(source, signal)
     refuseAll(`${job.document} is not valid DocBook 5`, invalid.map((line) => line.replace(/^.*?document\.xml:/, 'line ')))
 
-    await writeFile(file('base.xsl'), BASE_XSL)
-    const styles = []
-    for (const [index, path] of (job.styles ?? []).entries()) {
-      await writeFile(file(`style-${index}.xsl`), await load(path))
-      styles.push(`style-${index}.xsl`)
+    const numbers = job.page?.numbers === true
+    if (Object.keys(styles.parameters).length || Object.keys(styles.attributeSets).length) {
+      await writeFile(file('names.xsl'), NAMES_XSL)
+      const listed = await refuseFailure('Listing the names in the DocBook XSL stylesheets', stylesheetProblems,
+        () => tools.transform(file('names.xsl'), tools.stylesheet, file('names.txt'), signal))
+      refuseAll('Listing the names in the DocBook XSL stylesheets reported problems', stylesheetProblems(listed))
+      refuseAll('The job\'s styles cannot be used', checkNames(styles, readNames(await readFile(file('names.txt'), 'utf8')), new Set(Object.keys(pageParameters(page)))))
     }
-    await writeFile(file('main.xsl'), mainStylesheet({ stylesheet: tools.stylesheet, styles, page, marks, endId: document.endId, numbers: job.page?.numbers === true }))
+    await writeFile(file('base.xsl'), BASE_XSL)
+    await writeFile(file('styles.xsl'), stylesXsl(styles))
+    const imports = ['base.xsl', 'styles.xsl']
+    for (const [index, bytes] of stylesheets.entries()) {
+      await writeFile(file(`stylesheet-${index}.xsl`), bytes)
+      imports.push(`stylesheet-${index}.xsl`)
+    }
+    await writeFile(file('main.xsl'), mainStylesheet({ stylesheet: tools.stylesheet, imports, roles: styles.roles, page, marks, endId: document.endId, numbers, turned }))
     const transformed = await refuseFailure('The DocBook stylesheets', stylesheetProblems,
-      () => tools.transform(file('main.xsl'), file('document.xml'), file('document.fo'), signal))
+      () => tools.transform(file('main.xsl'), source, file('document.fo'), signal))
     refuseAll('The DocBook stylesheets reported problems', stylesheetProblems(transformed))
 
     // The page count in "N / M" is the last page of an empty block at the end of the document.
-    let fo = fixSpaces(await readFile(file('document.fo'), 'utf8'))
+    let fo = removeLostDestinations(fixSpaces(await readFile(file('document.fo'), 'utf8')))
+    if (turned.length) fo = addTurnedPageMasters(fo, TURNED)
     const end = fo.lastIndexOf('</fo:flow>')
     if (end < 0) throw new Error('The DocBook stylesheets made no pages.')
     fo = `${fo.slice(0, end)}<fo:block id="${document.endId}"/>${fo.slice(end)}`
@@ -82,15 +112,29 @@ export async function publishDocBook(job, { tools, read, marks, signal }) {
       await writeFile(file(name), await load(font.source))
       fonts.push({ ...font, url: pathToFileURL(file(name)).href })
     }
-    await writeFile(file('fop.xconf'), fopConfig(fonts))
+    await writeFile(file('fop.xconf'), fopConfig(fonts, `${pathToFileURL(file('document')).href}/`))
     const laidOut = await refuseFailure('Apache FOP', fopProblems, () => tools.layout(file('document.fo'), file('fop.xconf'), file('document.if'), signal))
     const rendered = await refuseFailure('Apache FOP', fopProblems, () => tools.render(file('document.if'), file('fop.xconf'), file('document.pdf'), signal))
     refuseAll('Apache FOP reported problems', [...fopProblems(laidOut), ...fopProblems(rendered)])
 
     const pdf = await readFile(file('document.pdf'))
-    const pages = readLaidOutPages(await readFile(file('document.if'), 'utf8'))
-    checkPdf(pdf, { expected: readExpectedText(fo), pages, document, marks, page, numbers: job.page?.numbers === true })
-    return { pdf, tools: versions, hashes }
+    const intermediate = await readFile(file('document.if'), 'utf8')
+    const pages = readLaidOutPages(intermediate)
+    // FOP reports an image that it cannot read, but every image must also be on the laid-out pages.
+    const graphics = fo.match(/<fo:(?:external-graphic|instream-foreign-object)\b/g)?.length ?? 0
+    const placed = intermediate.match(/<(?:image|foreign-object)\b/g)?.length ?? 0
+    refuseAll('Some images are missing from the finished PDF', placed === graphics ? [] : [`the XSL-FO has ${graphics} images, but FOP laid out ${placed}`])
+    const { printed, markings } = checkPdf(pdf, { expected: readExpectedText(fo), pages, document, marks, page, numbers })
+    if (!layout) return { pdf, tools: versions, hashes, images: [...document.images] }
+    const { regions, problems } = readRegions({ fo, intermediate, printed, ...document })
+    refuseAll('The finished PDF does not match the pages that FOP laid out, so where each part is printed cannot be given', problems)
+    return {
+      pdf, tools: versions, hashes, images: [...document.images],
+      layout: {
+        pages: printed.pages.map(({ width, height }, index) => ({ page: index + 1, width, height, marking: marks ? markings[index] || null : null })),
+        regions
+      }
+    }
   } finally {
     await rm(folder, { recursive: true, force: true })
   }
@@ -112,7 +156,7 @@ async function refuseFailure(tool, problems, run) {
 function refuseHtmlSettings(job) {
   const used = ['scripts', 'style', 'allowQuirksMode'].filter((name) => job[name] !== undefined && !(Array.isArray(job[name]) && !job[name].length))
   for (const name of ['border', 'padding']) if (job.page?.[name] !== undefined) used.push(`page.${name}`)
-  if (used.length) throw new JobError(`${used.join(', ')} can only be used with an HTML document. For DocBook, use styles: XSL stylesheets for the DocBook XSL stylesheets.`)
+  if (used.length) throw new JobError(`${used.join(', ')} can only be used with an HTML document. For DocBook, use styles: parameters, attribute sets and roles of the DocBook XSL stylesheets.`)
 }
 
 function decodeUtf8(path, bytes) {
@@ -129,7 +173,9 @@ function decodeUtf8(path, bytes) {
 /**
  * Checks the document's markings and what it refers to, and gives each part that can have its own marking an id, so
  * that its pages can be found. Returns { text, markingOf: Map from each id to the page name of its marking ('' for
- * the usual one), endId: an id that the document does not use, for the end of the document }.
+ * the usual one), endId: an id that the document does not use, for the end of the document, ids: the document's
+ * own ids, parents: Map from each id to the id of the nearest element around it with one, or null, components: the
+ * ids of the parts that start new pages, images: the paths of the images it uses }.
  */
 function prepareDocument(source, marks) {
   const problems = []
@@ -141,6 +187,10 @@ function prepareDocument(source, marks) {
   let root = true
   // The ids that Sheetfed adds must not be ones that the document already has.
   const ids = new Set()
+  const parents = new Map()
+  const components = new Set()
+  const images = new Set()
+  let own
   const unused = (name) => {
     let id = name()
     while (ids.has(id)) id = name()
@@ -149,6 +199,7 @@ function prepareDocument(source, marks) {
   }
   try {
     readXml(source, { open(_, attributes) { if (attributes['xml:id'] !== undefined) ids.add(attributes['xml:id']) } })
+    own = new Set(ids)
     readXml(source, {
       open(name, attributes, at) {
         const namespaces = { ...(stack.at(-1)?.namespaces ?? {}) }
@@ -163,8 +214,15 @@ function prepareDocument(source, marks) {
           throw new JobError('The document must be DocBook 5: its first element must be a book, article or another part of a document, in the namespace http://docbook.org/ns/docbook.')
         }
         if (namespace === XINCLUDE) problems.push(`<${name}> includes another file, which is not supported yet. Include it before publishing.`)
-        if (['imagedata', 'videodata', 'audiodata', 'textdata'].includes(local) && (attributes.fileref || attributes.entityref)) {
-          problems.push(`<${name}> refers to ${attributes.fileref ?? attributes.entityref}. Files that the document refers to are not supported yet.`)
+        if (namespace === DOCBOOK && ['videodata', 'audiodata', 'textdata'].includes(local) && (attributes.fileref || attributes.entityref)) {
+          problems.push(`<${name}> refers to ${attributes.fileref ?? attributes.entityref}. Only images can be in the document.`)
+        }
+        if (namespace === DOCBOOK && local === 'imagedata') {
+          if (attributes.entityref !== undefined) problems.push(`<${name}> refers to the entity ${attributes.entityref}. Name the image with fileref.`)
+          if (attributes.format === 'linespecific') problems.push(`<${name}> has format="linespecific", which puts the text of another file in the document. Put the text in the document instead.`)
+          const path = attributes.fileref
+          if (path !== undefined && IMAGE_PATH.test(path)) images.add(path)
+          else if (path !== undefined) problems.push(`<${name}> refers to "${path}". Name an image in the job folder by its path, such as images/logo.png, with only letters, numbers, ".", "-" and "_" in each name.`)
         }
         const isComponent = namespace === DOCBOOK && COMPONENTS.has(local) && (root || (parent.isContainer && parent.isComponent))
         let marking = parent?.marking ?? ''
@@ -181,15 +239,18 @@ function prepareDocument(source, marks) {
             used.add(marking)
           }
         }
-        const xmlId = attributes['xml:id']
-        if (xmlId !== undefined) markingOf.set(xmlId, marking)
-        else if (isComponent) {
+        let id = attributes['xml:id']
+        if (id === undefined && isComponent) {
           // xml:id is in the XML namespace, so it needs no declaration.
-          const id = unused(() => `sheetfed-part-${++count}`)
+          id = unused(() => `sheetfed-part-${++count}`)
           insertions.push([at, ` xml:id="${id}"`])
-          markingOf.set(id, marking)
         }
-        stack.push({ namespaces, marking, isComponent, isContainer: namespace === DOCBOOK && CONTAINERS.has(local) })
+        if (id !== undefined) {
+          markingOf.set(id, marking)
+          parents.set(id, parent?.id ?? null)
+          if (isComponent) components.add(id)
+        }
+        stack.push({ namespaces, marking, isComponent, isContainer: namespace === DOCBOOK && CONTAINERS.has(local), id: id ?? parent?.id ?? null })
         root = false
       },
       close() { stack.pop() }
@@ -205,10 +266,28 @@ function prepareDocument(source, marks) {
   let text = source
   for (const [at, attribute] of insertions.reverse()) text = text.slice(0, at) + attribute + text.slice(at)
   let ends = 0
-  return { text, markingOf, endId: unused(() => `sheetfed-end${ends++ ? `-${ends}` : ''}`) }
+  return { text, markingOf, endId: unused(() => `sheetfed-end${ends++ ? `-${ends}` : ''}`), ids: own, parents, components, images }
 }
 
 const xmlIdOf = (attributes) => (attributes['xml:id'] ? ` xml:id="${attributes['xml:id']}"` : '')
+
+// Page masters with this prefix print the page turned the other way.
+const TURNED = 'sheetfed-turned.'
+
+// The ids of the parts that the job prints with the page turned. Only a part that starts new pages can be turned,
+// because FOP cannot change the size of the page in the middle of a page sequence.
+function turnedParts(parts = {}, page, { ids, components }) {
+  const problems = []
+  const turned = []
+  const landscape = page.width > page.height
+  for (const [id, { orientation }] of Object.entries(parts)) {
+    if (!ids.has(id) || !components.has(id)) {
+      problems.push(`page.parts.${id}: the document has no part with xml:id="${id}" that starts new pages. Only the document and the parts directly inside a set, book or part, such as chapters and appendices, can have pages of their own.`)
+    } else if ((orientation === 'landscape') !== landscape && page.width !== page.height) turned.push(id)
+  }
+  refuseAll('The page settings cannot be used', problems)
+  return turned
+}
 
 // The page size and margins in points: { width, height, top, right, bottom, left }.
 function pageGeometry({ size, orientation, margins } = {}) {
@@ -262,14 +341,20 @@ function markingBlocks(boxes) {
 
 // The stylesheet Sheetfed gives Saxon. Its own templates and parameters take precedence over every imported one, so
 // the job's styles cannot change the page, markings or page numbers.
-function mainStylesheet({ stylesheet, styles, page, marks, endId, numbers }) {
-  const pt = (value) => `${Math.round(value * 1000) / 1000}pt`
-  const params = {
+const pt = (value) => `${Math.round(value * 1000) / 1000}pt`
+
+// The parameters that Sheetfed sets from the job's page. Styles cannot set them.
+function pageParameters(page) {
+  return {
     'page.width': pt(page.width), 'page.height': pt(page.height), 'double.sided': '0',
     'page.margin.top': '0pt', 'region.before.extent': pt(page.top), 'body.margin.top': pt(page.top),
     'page.margin.bottom': '0pt', 'region.after.extent': pt(page.bottom), 'body.margin.bottom': pt(page.bottom),
     'page.margin.inner': pt(page.left), 'page.margin.outer': pt(page.right), 'header.rule': '0', 'footer.rule': '0'
   }
+}
+
+function mainStylesheet({ stylesheet, imports, roles, page, marks, endId, numbers, turned }) {
+  const params = pageParameters(page)
   const named = Object.entries(marks ?? {}).filter(([name]) => name)
   let choose = ''
   if (marks && !named.length) choose = markingBlocks(marks[''])
@@ -282,10 +367,10 @@ function mainStylesheet({ stylesheet, styles, page, marks, endId, numbers }) {
   const number = numbers ? `<fo:block text-align="right" font-family="Liberation Sans" font-size="9pt"><fo:page-number/> / <fo:page-number-citation-last ref-id="${endId}"/></fo:block>` : '<fo:block/>'
   const footer = `<fo:table table-layout="fixed" width="100%"><fo:table-column column-width="proportional-column-width(1)"/><fo:table-column column-width="proportional-column-width(4)"/><fo:table-column column-width="proportional-column-width(1)"/><fo:table-body><fo:table-row><fo:table-cell><fo:block/></fo:table-cell><fo:table-cell><xsl:call-template name="sheetfed.marking"/><fo:block/></fo:table-cell><fo:table-cell>${number}</fo:table-cell></fo:table-row></fo:table-body></fo:table>`
   return `<?xml version="1.0" encoding="UTF-8"?>
-<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:fo="http://www.w3.org/1999/XSL/Format">
+<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:fo="http://www.w3.org/1999/XSL/Format"
+  xmlns:d="http://docbook.org/ns/docbook" xmlns:fox="http://xmlgraphics.apache.org/fop/extensions" exclude-result-prefixes="d">
   <xsl:import href="${escape(pathToFileURL(stylesheet).href)}"/>
-  <xsl:import href="base.xsl"/>
-${styles.map((name) => `  <xsl:import href="${name}"/>`).join('\n')}
+${imports.map((name) => `  <xsl:import href="${name}"/>`).join('\n')}
 ${Object.entries(params).map(([name, value]) => `  <xsl:param name="${name}">${value}</xsl:param>`).join('\n')}
   <xsl:template name="sheetfed.marking">${choose}</xsl:template>
   <xsl:template name="header.table">${band(page.top, marks ? '<xsl:call-template name="sheetfed.marking"/>' : '')}</xsl:template>
@@ -293,11 +378,40 @@ ${Object.entries(params).map(([name, value]) => `  <xsl:param name="${name}">${v
   <!-- Pages are numbered from 1 at the first page to the last, so that every page number is the page in the PDF. -->
   <xsl:template name="page.number.format">1</xsl:template>
   <xsl:template name="initial.page.number">auto</xsl:template>
+  <!-- The DocBook XSL stylesheets put the id of an inline image on nothing, so it could not be found. -->
+  <xsl:template match="d:inlinemediaobject[@xml:id]"><fo:inline id="{@xml:id}"><xsl:apply-imports/></fo:inline></xsl:template>
+  <!-- They do not give FOP an image's text alternative either, which FOP needs for a tagged PDF. -->
+  <xsl:template match="d:imagedata">
+    <xsl:variable name="object" select="ancestor::*[self::d:mediaobject or self::d:inlinemediaobject][1]"/>
+    <xsl:variable name="alt" select="normalize-space(($object/d:alt | $object/d:textobject/d:phrase)[1])"/>
+    <xsl:variable name="made"><xsl:apply-imports/></xsl:variable>
+    <xsl:apply-templates select="$made/node()" mode="sheetfed.alt"><xsl:with-param name="alt" select="$alt"/></xsl:apply-templates>
+  </xsl:template>
+  <xsl:template match="fo:external-graphic" mode="sheetfed.alt">
+    <xsl:param name="alt"/>
+    <xsl:copy><xsl:copy-of select="@*"/><xsl:if test="$alt != ''"><xsl:attribute name="fox:alt-text"><xsl:value-of select="$alt"/></xsl:attribute></xsl:if><xsl:copy-of select="node()"/></xsl:copy>
+  </xsl:template>
+  <xsl:template match="node()" mode="sheetfed.alt">
+    <xsl:param name="alt"/>
+    <xsl:copy><xsl:copy-of select="@*"/><xsl:apply-templates select="node()" mode="sheetfed.alt"><xsl:with-param name="alt" select="$alt"/></xsl:apply-templates></xsl:copy>
+  </xsl:template>
+${turned.length ? `  <!-- Each part that the job turns, and everything in it, is printed on turned copies of the page masters. -->
+  <xsl:template name="select.user.pagemaster">
+    <xsl:param name="element"/>
+    <xsl:param name="pageclass"/>
+    <xsl:param name="default-pagemaster"/>
+    <xsl:choose>
+      <xsl:when test="ancestor-or-self::*[${turned.map((id) => `@xml:id = '${id}'`).join(' or ')}]"><xsl:value-of select="concat('${TURNED}', $default-pagemaster)"/></xsl:when>
+      <xsl:otherwise><xsl:value-of select="$default-pagemaster"/></xsl:otherwise>
+    </xsl:choose>
+  </xsl:template>
+` : ''}${roleTemplates(roles)}
 </xsl:stylesheet>
 `
 }
 
-function fopConfig(fonts) {
+// base is the folder that the paths of images are in.
+function fopConfig(fonts, base) {
   const weight = (value = 'normal') => ({ normal: 'normal', bold: 'bold' }[value] ?? value)
   const embedded = fonts.map(({ url, family, weight: fontWeight, style = 'normal' }) =>
     `<font embed-url="${escape(url)}" kerning="yes"><font-triplet name="${escape(family)}" style="${escape(style)}" weight="${escape(weight(fontWeight))}"/></font>`).join('')
@@ -305,6 +419,7 @@ function fopConfig(fonts) {
     `<substitution><from font-family="${from}"/><to font-family="${to}"/></substitution>`).join('')
   return `<?xml version="1.0" encoding="UTF-8"?>
 <fop version="1.0">
+  <base>${escape(base)}</base>
   <accessibility>true</accessibility>
   <renderers>
     <renderer mime="application/pdf">
@@ -350,6 +465,9 @@ function stylesheetProblems(output) {
 function fopProblems(output) {
   return [...new Set(output.split('\n').flatMap((line) => {
     const found = /^(?:SEVERE|WARNING|WARN|ERROR|FATAL)\b:?\s*(.*)$/.exec(line.trim()) ?? /\[(?:WARN|ERROR|FATAL)\]\s*(.*)$/.exec(line)
+    if (found && /Alternate text is missing on external-graphic/.test(found[1])) {
+      return ['An image has no text alternative. Give each mediaobject and inlinemediaobject an <alt>, which screen readers read.']
+    }
     return found ? [found[1]] : []
   }))]
 }
@@ -360,10 +478,14 @@ function checkPdf(pdf, { expected, pages, document, marks, page, numbers }) {
   const printed = readPdf(pdf)
   if (printed.pages.length !== pages.length) throw new Error(`FOP laid out ${pages.length} pages but the PDF has ${printed.pages.length}.`)
 
-  // A style can bring its own page masters, so every page must be the size that the job asks for.
+  // A style can bring its own page masters, so every page must be the size that the job asks for: turned, in the
+  // parts that the job turns.
   const size = ({ width, height }) => `${(width / UNITS.mm).toFixed(1)} × ${(height / UNITS.mm).toFixed(1)} mm`
-  refuseAll(`Every page must be ${size(page)}, the size that the job asks for`, printed.pages.flatMap((printedPage, index) =>
-    Math.abs(printedPage.width - page.width) > 0.05 || Math.abs(printedPage.height - page.height) > 0.05 ? [`page ${index + 1} is ${size(printedPage)}`] : []))
+  refuseAll('Every page must be the size that the job asks for', printed.pages.flatMap((printedPage, index) => {
+    const wanted = pages[index].master.startsWith(TURNED) ? { width: page.height, height: page.width } : page
+    return Math.abs(printedPage.width - wanted.width) > 0.05 || Math.abs(printedPage.height - wanted.height) > 0.05
+      ? [`page ${index + 1} is ${size(printedPage)}, not ${size(wanted)}`] : []
+  }))
 
   // Every font must be in the PDF, or the text can look different, or be unreadable, on another computer.
   const fonts = new Map()
@@ -394,10 +516,12 @@ function checkPdf(pdf, { expected, pages, document, marks, page, numbers }) {
   const problems = []
   const lines = Object.fromEntries(Object.entries(marks ?? {}).map(([name, boxes]) => [name, markingLines(boxes['top-center'] ?? boxes['bottom-center'])]))
   let current = document.markingOf.values().next().value ?? ''
+  const markings = []
   pages.forEach(({ ids }, index) => {
     const names = new Set(ids.filter((id) => document.markingOf.has(id)).map((id) => document.markingOf.get(id)))
     if (names.size > 1) problems.push(`page ${index + 1} has parts of the document with different markings: ${[...names].map((name) => name || 'the usual marking').join(', ')}`)
     if (names.size === 1) current = [...names][0]
+    markings.push(current)
     // readText lists the same text, in the same order, as the text in readItems.
     const { height } = printed.pages[index]
     const texts = printed.readText(index)
@@ -422,4 +546,5 @@ function checkPdf(pdf, { expected, pages, document, marks, page, numbers }) {
     }
   })
   refuseAll('Some pages do not show the right marking or page number', problems)
+  return { printed, markings }
 }

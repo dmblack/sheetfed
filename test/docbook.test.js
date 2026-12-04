@@ -2,13 +2,15 @@
 // FOP_TOOLS is a JSON file with the paths that fop() in src/fop.js takes.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { deflateSync } from 'node:zlib'
 import { after, before, test } from 'node:test'
 import { fop } from '../src/fop.js'
-import { JobError, publish } from '../src/publish.js'
+import { validate } from '../src/job.js'
+import { JobError, publish, publishWithLayout } from '../src/publish.js'
 
 let root
 let tools
@@ -27,10 +29,11 @@ const job = (document, extra = {}) => {
   writeFileSync(join(root, 'document.xml'), document)
   return { document: 'document.xml', page: { size: 'A4', margins: '20mm', numbers: true }, target: { type: 'pdf' }, ...extra }
 }
+// An XSL stylesheet from the caller, which the run options give. Returns its path.
 const style = (name, body) => {
   writeFileSync(join(root, name), `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
     xmlns:fo="http://www.w3.org/1999/XSL/Format" xmlns:d="http://docbook.org/ns/docbook">${body}</xsl:stylesheet>`)
-  return name
+  return join(root, name)
 }
 const run = (input, options = {}) => publish(input, { fop: tools, root, policies: [], ...options })
 const pages = (pdf) => execFileSync('pdftotext', ['-layout', '-', '-'], { input: pdf }).toString().split('\f').slice(0, -1)
@@ -91,13 +94,12 @@ test('markings that the pages cannot show as asked are refused before publishing
     /markings.pages.annex is not used/)
 })
 
-test('a style cannot change the page, the markings or the page numbers', async () => {
-  const pdf = await run(job(article('<para>Text.</para>'), {
-    markings: { classification: 'OFFICIAL' },
-    styles: [style('change.xsl', `<xsl:param name="page.width">100mm</xsl:param>
+test('a stylesheet cannot change the page, the markings or the page numbers', async () => {
+  const pdf = await run(job(article('<para>Text.</para>'), { markings: { classification: 'OFFICIAL' } }), {
+    stylesheets: [style('change.xsl', `<xsl:param name="page.width">100mm</xsl:param>
       <xsl:template name="header.table"><fo:block>UNOFFICIAL</fo:block></xsl:template>
       <xsl:template name="footer.table"><fo:block>No number</fo:block></xsl:template>`)]
-  }))
+  })
   assert.match(execFileSync('pdfinfo', ['-'], { input: pdf }).toString(), /Page size:\s+595\.28 x 841\.89/)
   const text = lines(pages(pdf)[0])
   assert.equal(text[0], 'OFFICIAL')
@@ -108,8 +110,7 @@ test('pages of another size than the job asks for are refused', async () => {
   const regions = (kind) => `<fo:simple-page-master master-name="small-${kind}" page-width="100mm" page-height="150mm">
     <fo:region-body margin="21mm"/><fo:region-before region-name="xsl-region-before-${kind}" extent="21mm"/>
     <fo:region-after region-name="xsl-region-after-${kind}" extent="21mm"/></fo:simple-page-master>`
-  const input = job(article('<para>Text.</para>'), {
-    styles: [style('small.xsl', `<xsl:template name="user.pagemasters">${['first', 'odd', 'even', 'blank'].map(regions).join('')}
+  const stylesheets = [style('small.xsl', `<xsl:template name="user.pagemasters">${['first', 'odd', 'even', 'blank'].map(regions).join('')}
       <fo:page-sequence-master master-name="small"><fo:repeatable-page-master-alternatives>
         <fo:conditional-page-master-reference master-reference="small-blank" blank-or-not-blank="blank"/>
         <fo:conditional-page-master-reference master-reference="small-first" page-position="first"/>
@@ -117,9 +118,43 @@ test('pages of another size than the job asks for are refused', async () => {
         <fo:conditional-page-master-reference master-reference="small-even" odd-or-even="even"/>
       </fo:repeatable-page-master-alternatives></fo:page-sequence-master></xsl:template>
       <xsl:template name="select.user.pagemaster">small</xsl:template>`)]
+  await assert.rejects(run(job(article('<para>Text.</para>')), { stylesheets }), (error) => error instanceof JobError
+    && /Every page must be the size that the job asks for:\n  page 1 is 100\.0 × 150\.0 mm, not 210\.0 × 297\.0 mm/.test(error.message))
+})
+
+test('parts that the job turns are printed on landscape pages, with their markings, and are in the layout', async () => {
+  const row = (cells) => `<row>${cells.map((cell) => `<entry><para>${cell}</para></entry>`).join('')}</row>`
+  const columns = Array.from({ length: 8 }, (_, at) => `column${at}`)
+  const input = job(book(`<chapter xml:id="tall"><title>Portrait</title><para>${words(20)}</para></chapter>
+    <appendix xml:id="wide"><title>Landscape</title><informaltable xml:id="grid"><tgroup cols="8"><tbody>${row(columns)}</tbody></tgroup></informaltable>
+      <section xml:id="inside"><title>Inside</title><para>Still landscape.</para></section></appendix>
+    <appendix xml:id="after"><title>Portrait again</title><para>Last.</para></appendix>`), {
+    page: { size: 'A4', margins: '20mm', numbers: true, parts: { wide: { orientation: 'landscape' }, after: { orientation: 'portrait' } } },
+    markings: { classification: 'OFFICIAL' }
   })
-  await assert.rejects(run(input), (error) => error instanceof JobError
-    && /Every page must be 210\.0 × 297\.0 mm, the size that the job asks for:\n  page 1 is 100\.0 × 150\.0 mm/.test(error.message))
+  const { pdf, layout } = await publishWithLayout(input, { fop: tools, root, policies: [] })
+  const sizeOf = (id) => layout.pages[layout.regions.find((region) => region.id === id).page - 1]
+  const portrait = [595.28, 841.89]
+  const turned = (id) => [sizeOf(id).width, sizeOf(id).height].map((value) => Math.round(value * 100) / 100)
+  assert.deepEqual(turned('tall'), portrait)
+  assert.deepEqual(turned('wide'), [...portrait].reverse())
+  assert.deepEqual(turned('inside'), [...portrait].reverse())
+  assert.deepEqual(turned('after'), portrait)
+  const grid = layout.regions.find((region) => region.id === 'grid')
+  assert.ok(grid.x + grid.width <= 841.89 - 56 && grid.y + grid.height <= 595.28 - 56)
+  // The marking and the page number are on the landscape page too, in its own top and bottom margins.
+  const page = pages(pdf)[sizeOf('wide').page - 1]
+  assert.equal(lines(page)[0], 'OFFICIAL')
+  assert.match(lines(page).at(-1), /^OFFICIAL\s+\d+ ?\/ ?\d+$/)
+})
+
+test('only parts that start new pages can be turned', async () => {
+  const document = book('<chapter xml:id="one"><title>One</title><section xml:id="part"><title>A</title><para>Text.</para></section></chapter>')
+  const turn = (id) => ({ page: { size: 'A4', parts: { [id]: { orientation: 'landscape' } } } })
+  await assert.rejects(run(job(document, turn('part'))), /page\.parts\.part: the document has no part with xml:id="part" that starts new pages/)
+  await assert.rejects(run(job(document, turn('none'))), /page\.parts\.none: the document has no part/)
+  await assert.rejects(run(job(document, { page: { parts: { one: { orientation: 'sideways' } } } })), /Invalid page\.parts\.one\.orientation/)
+  assert.throws(() => validate({ document: 'document.html', page: { parts: {} }, target: { type: 'pdf' } }), /page\.parts can only be used with a DocBook document/)
 })
 
 test('the ids that Sheetfed adds are not ones that the document has', async () => {
@@ -129,8 +164,8 @@ test('the ids that Sheetfed adds are not ones that the document has', async () =
 })
 
 test('a page number or link to an id that is not in the document is refused', async () => {
-  const input = job(article('<para>Text.</para>'), { styles: [style('cite.xsl', '<xsl:template match="d:para"><fo:block>See page <fo:page-number-citation ref-id="nowhere"/>.</fo:block></xsl:template>')] })
-  await assert.rejects(run(input), (error) => error instanceof JobError
+  const stylesheets = [style('cite.xsl', '<xsl:template match="d:para"><fo:block>See page <fo:page-number-citation ref-id="nowhere"/>.</fo:block></xsl:template>')]
+  await assert.rejects(run(job(article('<para>Text.</para>')), { stylesheets }), (error) => error instanceof JobError
     && /refer to an id that is not in the document:\n  <fo:page-number-citation> ref-id="nowhere"/.test(error.message))
 })
 
@@ -140,11 +175,9 @@ test('a validator that fails without saying why does not pass the document', asy
 })
 
 test('text that a style prints in a margin is refused', async () => {
-  const input = job(article('<para>Text.<footnote><para>Moved</para></footnote></para>'), {
-    markings: { classification: 'OFFICIAL' },
-    styles: [style('margin.xsl', `<xsl:template match="d:footnote"><fo:block-container absolute-position="fixed" top="288mm" left="20mm"><fo:block>In the margin</fo:block></fo:block-container></xsl:template>`)]
-  })
-  await assert.rejects(run(input), (error) => error instanceof JobError
+  const input = job(article('<para>Text.<footnote><para>Moved</para></footnote></para>'), { markings: { classification: 'OFFICIAL' } })
+  const stylesheets = [style('margin.xsl', `<xsl:template match="d:footnote"><fo:block-container absolute-position="fixed" top="288mm" left="20mm"><fo:block>In the margin</fo:block></fo:block-container></xsl:template>`)]
+  await assert.rejects(run(input, { stylesheets }), (error) => error instanceof JobError
     && /page 1 shows "In the margin\s*OFFICIAL\s*1 \/ 1" at the bottom, but should show only "OFFICIAL" and "1 \/ 1"/.test(error.message))
 })
 
@@ -155,12 +188,184 @@ test('invalid DocBook, broken links and settings for HTML are refused', async ()
     && /not valid DocBook 5:\n  line \d+:\d+: error: IDREF "nowhere" without matching ID/.test(error.message))
   await assert.rejects(run(job(article('<para xml:id="p1">One.</para><para>See <xref linkend="p1"/>.</para>'))), (error) => error instanceof JobError
     && /The DocBook stylesheets reported problems:[^]*xref to/i.test(error.message))
-  await assert.rejects(run(job(article('<para>Text.</para>'), { styles: [style('broken.xsl', '<xsl:template match="d:para"><xsl:nonsense/></xsl:template>')] })),
+  await assert.rejects(run(job(article('<para>Text.</para>')), { stylesheets: [style('broken.xsl', '<xsl:template match="d:para"><xsl:nonsense/></xsl:template>')] }),
     (error) => error instanceof JobError && /The DocBook stylesheets failed:[^]*nonsense/.test(error.message))
   await assert.rejects(run(job(article('<para>Text.</para>'), { scripts: ['layout.js'] })), /scripts can only be used with an HTML document/)
   await assert.rejects(run(job('<html xmlns="http://www.w3.org/1999/xhtml"/>')), /must be DocBook 5/)
-  await assert.rejects(run(job(article('<para><inlinemediaobject><imageobject><imagedata fileref="x.png"/></imageobject></inlinemediaobject></para>'))),
-    /refers to x\.png\. Files that the document refers to are not supported yet/)
+  await assert.rejects(run(job(article('<para><inlinemediaobject><textobject><textdata fileref="x.txt"/></textobject></inlinemediaobject></para>'))),
+    /refers to x\.txt\. Only images can be in the document/)
+})
+
+// Each word that Poppler finds on each page: [{ page, word, x, y, width, height }], in points from the top left.
+const wordBoxes = (pdf) => execFileSync('pdftotext', ['-bbox', '-', '-'], { input: pdf }).toString().split('<page ').slice(1)
+  .flatMap((page, index) => [...page.matchAll(/xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">([^<]*)</g)]
+    .map(([, x0, y0, x1, y1, word]) => ({ page: index + 1, word, x: Number(x0), y: Number(y0), width: x1 - x0, height: y1 - y0 })))
+// Poppler's boxes are as high as the font's own, which differs a little from Sheetfed's line of glyphs.
+const contains = (outer, inner, slack = 2) => inner.x >= outer.x - slack && inner.y >= outer.y - slack
+  && inner.x + inner.width <= outer.x + outer.width + slack && inner.y + inner.height <= outer.y + outer.height + slack
+
+test('the layout gives where each part with an id is printed, on each page', async () => {
+  const input = job(article(`<section xml:id="s1"><title>One</title><para xml:id="p1">${words(900)}</para>
+    <para xml:id="p2">Before <phrase xml:id="ph1">picked</phrase> after.</para>
+    <informaltable><tgroup cols="2"><tbody><row><entry xml:id="c1"><para>same</para></entry><entry xml:id="c2"><para>same</para></entry></row></tbody></tgroup></informaltable>
+    </section>`).replace('<article ', '<article xml:id="doc" '), { markings: { classification: 'OFFICIAL' } })
+  const { pdf, layout } = await publishWithLayout(input, { fop: tools, root, policies: [] })
+  const count = pages(pdf).length
+  assert.ok(count >= 2)
+  assert.equal(layout.pages.length, count)
+  assert.deepEqual({ ...layout.pages[0], width: Math.round(layout.pages[0].width), height: Math.round(layout.pages[0].height) }, { page: 1, width: 595, height: 842, marking: null })
+  const of = (id) => layout.regions.filter((region) => region.id === id)
+  // The document, its section and the long paragraph continue onto the next page. Sheetfed's own ids are not given.
+  assert.deepEqual(of('doc').map(({ page }) => page), Array.from({ length: count }, (_, at) => at + 1))
+  assert.deepEqual(of('p1').map(({ page }) => page), [1, 2])
+  assert.deepEqual(of('s1').map(({ page }) => page), Array.from({ length: count }, (_, at) => at + 1))
+  assert.ok(layout.regions.every(({ id }) => ['doc', 's1', 'p1', 'p2', 'ph1', 'c1', 'c2'].includes(id)))
+  // Each region is where Poppler finds its words, and each part's region is inside the one around it.
+  const printed = wordBoxes(pdf)
+  const [phrase] = of('ph1')
+  const picked = printed.find(({ word }) => word === 'picked')
+  assert.equal(phrase.page, picked.page)
+  assert.ok(contains(phrase, picked) && phrase.width < 2 * picked.width, JSON.stringify({ phrase, picked }))
+  const [p2] = of('p2')
+  assert.ok(contains(p2, phrase) && p2.lines.length === 1)
+  assert.ok(contains(of('s1').find(({ page }) => page === p2.page), p2))
+  const first = printed.find(({ word }) => word === 'word0')
+  assert.ok(contains(of('p1')[0].lines[0], first), JSON.stringify({ line: of('p1')[0].lines[0], first }))
+  assert.ok(of('p1')[1].y < p2.y)
+  // Cells with the same text are told apart.
+  const [one] = of('c1')
+  const [two] = of('c2')
+  assert.ok(one.x + one.width <= two.x && Math.abs(one.y - two.y) < 1, JSON.stringify({ one, two }))
+})
+
+test('a PDF that does not have the text that FOP laid out is refused when the layout is asked for', async () => {
+  // Two letters are swapped in the PDF, which the text check allows, because it ignores the order of letters.
+  const swapping = {
+    ...tools,
+    render: async (input, config, output, signal) => {
+      const text = await readFile(input, 'utf8')
+      const changed = text.replace(/(<text [^>]*>)Lost sentence\.<\/text>/, '$1Lost sentenec.</text>')
+      assert.notEqual(changed, text)
+      await writeFile(`${input}.changed`, changed)
+      return tools.render(`${input}.changed`, config, output, signal)
+    }
+  }
+  const input = job(article(`<para xml:id="p1">${words(30)}</para><para>Lost sentence.</para>`))
+  await assert.rejects(publishWithLayout(input, { fop: swapping, root, policies: [] }), (error) => error instanceof JobError
+    && /does not match the pages that FOP laid out[^]*page 1 of the PDF does not have the same text as FOP's laid-out page, at "Lost sentence\."/.test(error.message))
+  await assert.rejects(publishWithLayout({ document: 'page.html', target: { type: 'pdf' } }, { fop: tools, root }), /only be given for a DocBook document/)
+})
+
+// Whether any pixel inside a box of a page, in points from the top left, is close to a colour. pdftoppm writes a PPM
+// at 72 pixels to the inch, so each pixel is a point.
+const hasColour = (pdf, page, { x, y, width, height }, [red, green, blue]) => {
+  const ppm = execFileSync('pdftoppm', ['-r', '72', '-f', String(page), '-l', String(page), '-'], { input: pdf, maxBuffer: 64 << 20 })
+  const [header, across] = /^P6\s+(\d+)\s+\d+\s+255\s/.exec(ppm.toString('latin1', 0, 40))
+  for (let row = Math.floor(y); row < y + height; row += 1) {
+    for (let column = Math.floor(x); column < x + width; column += 1) {
+      const at = header.length + 3 * (row * Number(across) + column)
+      if (Math.abs(ppm[at] - red) + Math.abs(ppm[at + 1] - green) + Math.abs(ppm[at + 2] - blue) < 120) return true
+    }
+  }
+  return false
+}
+
+test('styles set the DocBook XSL stylesheets\' parameters and attribute sets, and style roles', async () => {
+  const input = job(article('<section><title>Heading</title><para xml:id="p1">Plain words and <phrase xml:id="ph1" role="other param">marked</phrase> words.</para></section>'), {
+    styles: {
+      parameters: { 'body.font.master': 14 },
+      attributeSets: { 'section.title.level1.properties': { color: '#00c000' } },
+      roles: { phrase: { param: { color: '#ff0000', 'font-style': 'italic' } } }
+    }
+  })
+  const { pdf, layout } = await publishWithLayout(input, { fop: tools, root, policies: [] })
+  const printed = wordBoxes(pdf)
+  // The contents come first, so the last of each word is the one in the section.
+  const box = (text) => printed.findLast(({ word }) => word === text)
+  const [phrase] = layout.regions.filter(({ id }) => id === 'ph1')
+  assert.ok(hasColour(pdf, 1, phrase, [255, 0, 0]))
+  assert.ok(!hasColour(pdf, 1, box('Plain'), [255, 0, 0]))
+  assert.ok(hasColour(pdf, 1, box('Heading'), [0, 192, 0]))
+  // Poppler's boxes are about 1.28 times the size of the font.
+  assert.ok(box('Plain').height > 16, JSON.stringify(box('Plain')))
+  assert.match(pdf.toString('latin1'), /"styles":\{"parameters":\{"body\.font\.master":14\}/)
+})
+
+test('styles that the DocBook XSL stylesheets do not have, or that Sheetfed sets, are refused', async () => {
+  const styled = (styles) => run(job(article('<section><title>S</title><para>Text <phrase role="a">a</phrase>.</para></section>'), { styles }))
+  await assert.rejects(styled(['house.xsl']), /styles must be data[^]*An XSL stylesheet is code, so it cannot be named in the job/)
+  await assert.rejects(styled({ parameters: { 'body.font.mastr': 10, 'page.width': '100mm' }, attributeSets: { 'nothing.properties': { color: 'red' } } }), (error) => error instanceof JobError
+    && /styles\.parameters\.body\.font\.mastr is not a parameter of the DocBook XSL stylesheets[^]*styles\.parameters\.page\.width is set by Sheetfed[^]*styles\.attributeSets\.nothing\.properties is not an attribute set/.test(error.message))
+  await assert.rejects(styled({ roles: { entry: { x: { color: 'red' } } } }), /styles\.roles cannot style <entry>/)
+  await assert.rejects(styled({ roles: { phrase: { "it's": { color: 'red' } } } }), /"it's", which is not a role/)
+  await assert.rejects(styled({ attributeSets: { 'table.properties': { 'Font-Size': '9pt' } } }), /"Font-Size", which is not the name of an XSL-FO property/)
+  await assert.rejects(styled({ attributeSets: { 'table.properties': { color: { value: 'red' } } } }), /must be text, a number or true or false/)
+  // FOP refuses properties that do not exist and values it cannot use.
+  await assert.rejects(styled({ roles: { phrase: { a: { colour: 'red' } } } }), /Invalid property encountered on "fo:inline": colour/)
+  await assert.rejects(styled({ attributeSets: { 'section.title.level1.properties': { 'font-size': 'huge' } } }), /Invalid property value[^]*huge/)
+})
+
+// A PNG image of one colour, made without a library.
+function png(width, height, [red, green, blue]) {
+  const crc = (bytes) => {
+    let value = ~0
+    for (const byte of bytes) {
+      value ^= byte
+      for (let bit = 0; bit < 8; bit += 1) value = (value >>> 1) ^ (0xedb88320 & -(value & 1))
+    }
+    return ~value >>> 0
+  }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data])
+    const length = Buffer.alloc(4)
+    length.writeUInt32BE(data.length)
+    const check = Buffer.alloc(4)
+    check.writeUInt32BE(crc(body))
+    return Buffer.concat([length, body, check])
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width)
+  header.writeUInt32BE(height, 4)
+  header.set([8, 2, 0, 0, 0], 8)
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: width }, () => [red, green, blue]).flat())])
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header),
+    chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))), chunk('IEND', Buffer.alloc(0))])
+}
+
+test('images from the job folder are printed, with their text alternatives, and are in the layout', async () => {
+  mkdirSync(join(root, 'pictures'), { recursive: true })
+  writeFileSync(join(root, 'pictures/red.png'), png(40, 20, [255, 0, 0]))
+  writeFileSync(join(root, 'pictures/blue.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="30"><rect width="60" height="30" fill="#0000ff"/></svg>')
+  const input = job(article(`<para>Before.</para>
+    <mediaobject xml:id="red"><alt>A red box</alt><imageobject><imagedata fileref="pictures/red.png"/></imageobject></mediaobject>
+    <para>Inline <inlinemediaobject xml:id="blue"><alt>A blue box</alt><imageobject><imagedata fileref="pictures/blue.svg"/></imageobject></inlinemediaobject> image.</para>`))
+  const { pdf, layout } = await publishWithLayout(input, { fop: tools, root, policies: [] })
+  const [red] = layout.regions.filter(({ id }) => id === 'red')
+  const [blue] = layout.regions.filter(({ id }) => id === 'blue')
+  assert.deepEqual([red.width, red.height, blue.width, blue.height], [40, 20, 60, 30])
+  assert.ok(hasColour(pdf, 1, { x: red.x + 5, y: red.y + 5, width: 30, height: 10 }, [255, 0, 0]))
+  assert.ok(hasColour(pdf, 1, { x: blue.x + 5, y: blue.y + 5, width: 50, height: 20 }, [0, 0, 255]))
+  assert.match(pdf.toString('latin1'), /\/Alt \(A red box\)/)
+  assert.match(pdf.toString('latin1'), /"document":"document\.xml sha256:[0-9a-f]{64}","images":\["pictures\/red\.png sha256:[0-9a-f]{64}","pictures\/blue\.svg sha256:[0-9a-f]{64}"\]/)
+})
+
+test('images that are outside the job folder, unknown, unsafe or without a text alternative are refused', async () => {
+  const image = (fileref, alt = '<alt>An image</alt>') => job(article(`<mediaobject>${alt}<imageobject><imagedata fileref="${fileref}"/></imageobject></mediaobject>`))
+  writeFileSync(join(root, 'plain.txt'), 'Not an image.')
+  writeFileSync(join(root, 'outside.svg'), '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="file:///etc/hostname"/><rect style="fill: url(other.svg#x)"/></svg>')
+  writeFileSync(join(root, 'words.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><text>Words</text></svg>')
+  writeFileSync(join(root, 'ok.png'), png(4, 4, [0, 0, 0]))
+  await assert.rejects(run(image('../secret.png')), /refers to "\.\.\/secret\.png"\. Name an image in the job folder by its path/)
+  await assert.rejects(run(image('/etc/secret.png')), /refers to "\/etc\/secret\.png"/)
+  await assert.rejects(run(image('https://example.invalid/x.png')), /refers to "https:\/\/example\.invalid\/x\.png"/)
+  await assert.rejects(run(image('plain.txt')), /plain\.txt is not a PNG, JPEG, GIF or SVG image/)
+  await assert.rejects(run(image('missing.png')), /missing\.png/)
+  await assert.rejects(run(image('outside.svg')), (error) => error instanceof JobError
+    && /outside\.svg refers to "file:\/\/\/etc\/hostname"[^]*outside\.svg refers to another file in style/.test(error.message))
+  await assert.rejects(run(image('words.svg')), /words\.svg has <script>[^]*words\.svg has text, which Sheetfed cannot check/)
+  await assert.rejects(run(image('ok.png', '')), /An image has no text alternative\. Give each mediaobject and inlinemediaobject an <alt>/)
+  await assert.rejects(run(job(article('<mediaobject><alt>A</alt><imageobject><imagedata fileref="ok.png" format="linespecific"/></imageobject></mediaobject>'))),
+    /format="linespecific", which puts the text of another file in the document/)
 })
 
 test('text that is missing from the finished PDF is refused', async () => {

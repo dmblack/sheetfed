@@ -5,13 +5,18 @@ import { readPdf } from './pdf.js'
  * settings. "minimal" records only the versions and the files' hashes. Names are those the job uses, never
  * paths on this machine.
  */
-export function describe(job, { version, browser, tools, hashes }) {
+export function describe(job, { version, browser, tools, hashes, stylesheets = [], images = [] }) {
   const minimal = job.metadata === 'minimal'
   const file = (path) => (minimal ? '' : `${path} `) + `sha256:${hashes.get(path)}`
   const details = { sheetfed: version, ...(tools ? { tools } : { browser }), document: file(job.document) }
-  for (const name of ['styles', 'scripts']) if (job[name]?.length) details[name] = job[name].map(file)
+  if (!tools && job.styles?.length) details.styles = job.styles.map(file)
+  if (job.scripts?.length) details.scripts = job.scripts.map(file)
   if (tools && job.fonts?.length) details.fonts = job.fonts.map(({ source }) => file(source))
+  if (images.length) details.images = images.map(file)
+  // A DocBook job's styles are data, and the caller's stylesheets are not files of the job.
+  if (tools && stylesheets.length) details.stylesheets = stylesheets.map(({ name, hash }) => `${minimal ? '' : `${name} `}sha256:${hash}`)
   if (!minimal) {
+    if (tools && job.styles) details.styles = job.styles
     if (job.page) details.page = job.page
     if (job.markings) details.markings = job.markings
     if (job.allowQuirksMode) details.allowQuirksMode = true

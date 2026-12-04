@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fixSpaces } from '../src/docbook.js'
-import { findBrokenReferences, readExpectedText, readLaidOutPages, readXml } from '../src/fo.js'
+import { addTurnedPageMasters, findBrokenReferences, readExpectedText, readLaidOutPages, readXml } from '../src/fo.js'
 
 const FO = 'xmlns:fo="http://www.w3.org/1999/XSL/Format"'
 
@@ -48,11 +48,25 @@ test('the expected text is each tagged element\'s own text, without headers, foo
   ])
 })
 
-test('the laid-out pages give each page\'s sequence and the ids that start on it', () => {
-  const intermediate = `<document><header/><page-sequence><page index="0"><content><id name="a"/><text>x</text></content></page>
-    <page index="1"><content><id name="b"/><id name="c"/></content></page></page-sequence>
+test('the laid-out pages give each page\'s sequence, page master and the ids that start on it', () => {
+  const intermediate = `<document><header/><page-sequence><page index="0" page-master-name="first"><content><id name="a"/><text>x</text></content></page>
+    <page index="1" page-master-name="odd"><content><id name="b"/><id name="c"/></content></page></page-sequence>
     <page-sequence><page index="2"><content/></page></page-sequence><trailer/></document>`
-  assert.deepEqual(readLaidOutPages(intermediate), [{ sequence: 0, ids: ['a'] }, { sequence: 0, ids: ['b', 'c'] }, { sequence: 1, ids: [] }])
+  assert.deepEqual(readLaidOutPages(intermediate), [
+    { sequence: 0, master: 'first', ids: ['a'] }, { sequence: 0, master: 'odd', ids: ['b', 'c'] }, { sequence: 1, master: '', ids: [] }
+  ])
+})
+
+test('turned page masters have the width and height swapped, and refer to each other', () => {
+  const fo = `<fo:root><fo:layout-master-set><fo:simple-page-master master-name="body-odd" page-width="210mm" page-height="297mm" margin-top="0pt">
+    <fo:region-body/></fo:simple-page-master><fo:page-sequence-master master-name="body"><fo:repeatable-page-master-alternatives>
+    <fo:conditional-page-master-reference master-reference="body-odd" odd-or-even="odd"/></fo:repeatable-page-master-alternatives>
+    </fo:page-sequence-master></fo:layout-master-set><fo:page-sequence master-reference="body"/></fo:root>`
+  const turned = addTurnedPageMasters(fo, 't.')
+  assert.ok(turned.startsWith(fo.slice(0, fo.indexOf('</fo:layout-master-set>'))))
+  assert.match(turned, /<fo:simple-page-master master-name="t\.body-odd" page-width="297mm" page-height="210mm" margin-top="0pt">/)
+  assert.match(turned, /<fo:page-sequence-master master-name="t\.body">[^]*master-reference="t\.body-odd"[^]*<\/fo:layout-master-set><fo:page-sequence master-reference="body"\/>/)
+  assert.throws(() => addTurnedPageMasters('<fo:root/>', 't.'), /no page masters/)
 })
 
 test('spaces that can shrink or grow are fixed at their optimum', () => {

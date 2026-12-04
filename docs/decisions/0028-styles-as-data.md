@@ -1,6 +1,6 @@
 # 0028: Give DocBook styles as data, in the DocBook XSL stylesheets' own terms
 
-- **Status:** Proposed. Not built.
+- **Status:** Accepted; Implemented, except the JSON Schema (proposal 5)
 - **Date:** 2026-12-04
 
 ## Context
@@ -32,7 +32,7 @@ Two needed templates:
 - parameters in the text, marked `<phrase role="param">`, in a different style
 - shaded table headers
 
-## Proposal
+## Decision
 
 1. A job's `styles` are data in the DocBook XSL stylesheets' own terms, with no new terms of Sheetfed's:
 
@@ -56,10 +56,17 @@ Two needed templates:
 6. Sheetfed's own settings still take precedence over any style: the page size, margins, markings and page numbers ([decision 0026](0026-publish-docbook-with-apache-fop.md)).
 7. XSL stylesheets are still supported, for what data cannot do, such as changing the structure. They come only from the caller, through the library or the command line, as trusted code. They are never named in the job file.
 
+## As built
+
+- `styles` in a DocBook job must be an object. A list of stylesheets is refused, with a message that says to give them with `--stylesheet` or the `stylesheets` option of the library.
+- Values are text of up to 1,000 characters, numbers or `true` and `false`, which become `1` and `0`. Property and attribute-set names must look like XSL-FO and DocBook XSL names. Sheetfed lists the parameters and attribute sets of the supplied DocBook XSL stylesheets, through every stylesheet they include or import, and refuses names that are not there. It refuses the parameters that it sets itself from the job's page.
+- Properties are not limited to a list. FOP refuses a property that it does not know, and a value that it cannot use, and Sheetfed refuses the job when FOP reports a problem.
+- Roles can style the inline and block elements that the DocBook XSL stylesheets print as one area, such as `phrase`, `emphasis`, `para`, `section`, `table` and `note`. Other elements, such as list items and table cells, cannot have a block around them, and are refused. A role matches any of the words in `role`. Roles do not select by context; that needs an XSL stylesheet.
+- The data is recorded in the PDF's metadata. Caller stylesheets are recorded by name and hash.
+- Item 5, the JSON Schema of the job, is not built yet.
+
 ## Open questions
 
-- Should properties be limited to a list of known XSL-FO properties, as the properties of markings in DocBook jobs already are?
-- Should `roles` also select by context, such as cells in a table header, or should that need an XSL stylesheet?
 - Should a template-free style be enough for the default house style, so that most callers never need XSL?
 
 ## Limits

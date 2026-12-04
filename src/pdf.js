@@ -23,8 +23,8 @@ const TOKEN = /<<(?:[^<>()]|<[0-9A-Fa-f\s]*>|\((?:\\[^]|[^\\()])*\))*>>|<([0-9A-
  *               is in, if that form has its own links, or null. clipped is true for text drawn inside a clip, such
  *               as the page's content area. unknown is true if a character cannot be identified. block numbers
  *               each text object (BT to ET) on the page, such as one line of a piece of text or a shadow of it.
- *               clip is a box around the part of the page where it can be seen, and shape() returns where each
- *               of its glyphs is.
+ *               clip is a box around the part of the page where it can be seen, shape() returns where each
+ *               of its glyphs is, and cells() the space that each glyph takes up.
  * readStructure Returns each piece of text in the structure, in reading order: [{ type, parts }], or null if
  *               the PDF has no structure. Each part is [page, mcid, stream]. A piece that continues on another
  *               page has a part on each page.
@@ -404,18 +404,21 @@ export function readPdf(pdf) {
     return readItems(page).filter(({ kind }) => kind === 'text').map((item) => {
       const { font, glyphs, mcid, stream, clipped, actual, block, clip } = item
       const shape = (characters) => () => readShape(item, characters)
+      const cells = (characters) => () => readCells(item, characters)
       // ActualText replaces all the glyphs inside it, so it is used once.
       if (actual) {
         const text = shown.has(actual) ? '' : actual.actual
         shown.add(actual)
-        return { text, mcid, stream, clipped, unknown: false, block, clip, shape: shape(glyphs.map((glyph) => `#${glyph}`)) }
+        const names = glyphs.map((glyph) => `#${glyph}`)
+        return { text, mcid, stream, clipped, unknown: false, block, clip, shape: shape(names), cells: cells(names) }
       }
       const map = readUnicode(font)
       // Chromium maps a glyph to U+0000 when it does not know its characters.
       const characters = glyphs.map((glyph) => map.get(parseInt(glyph, 16))).map((character) => (character === '\0' ? undefined : character))
       return {
         text: characters.map((character) => character ?? '\ufffd').join(''), mcid, stream, clipped,
-        unknown: characters.includes(undefined), block, clip, shape: shape(characters.map((character) => character ?? '\ufffd'))
+        unknown: characters.includes(undefined), block, clip, shape: shape(characters.map((character) => character ?? '\ufffd')),
+        cells: cells(characters.map((character) => character ?? '\ufffd'))
       }
     })
   }
@@ -447,6 +450,19 @@ export function readPdf(pdf) {
       shapes.push({ character, core: corners(0, 0.5 * size), box, aligned })
     })
     return shapes
+  }
+
+  // The space that each glyph takes up, in points: [{ character, box }], one for each glyph, spaces too. box is
+  // [left, bottom, right, top], across its advance and about one line high: from below the descenders to above the
+  // accents of most fonts.
+  function readCells({ matrix, size, starts, advances }, characters) {
+    return characters.map((character, index) => {
+      const [left, right] = [starts[index], starts[index] + advances[index]]
+      const corners = [[left, -0.25 * size], [right, -0.25 * size], [left, 0.95 * size], [right, 0.95 * size]].map(([x, y]) => apply(matrix, x, y))
+      const xs = corners.map(([x]) => x)
+      const ys = corners.map(([, y]) => y)
+      return { character, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] }
+    })
   }
 
   // Walks the structure in reading order. Each element that has its own marked content is a piece of text.

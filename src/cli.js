@@ -6,7 +6,7 @@ import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { chromium } from './chromium.js'
 import { fop } from './fop.js'
-import { createMarkings, environmentPolicy, isDocBook, JobError, PolicyError, publish } from './publish.js'
+import { createMarkings, environmentPolicy, isDocBook, JobError, PolicyError, publish, publishWithLayout } from './publish.js'
 import { VERSION } from './version.js'
 
 
@@ -16,6 +16,9 @@ const HELP = `Usage: sheetfed <job.json> <output.pdf> --tools <tools.json> [opti
 Use - as the output to write the PDF to standard output. Messages go to standard error.
 
   --tools <file>        JSON with the paths of java, saxon, jing, fop, docbookXsl and docbookRng
+  --layout <file>       DocBook: also write where each part with an xml:id is printed, as JSON
+  --stylesheet <file>   DocBook: an XSL stylesheet that customises DocBook XSL. It is code that runs with your
+                        access, so use only stylesheets you trust. Repeat to add more.
   --browser <path>      Chromium or chromium-headless-shell
   --file <name>=<path>  Supply a file from outside the job folder. Repeat to add more.
   --markings <module>   Replace the markings with a function, or restyle them with { style, maxLength }
@@ -48,6 +51,8 @@ function readArguments() {
       options: {
         browser: { type: 'string' },
         tools: { type: 'string' },
+        layout: { type: 'string' },
+        stylesheet: { type: 'string', multiple: true, default: [] },
         file: { type: 'string', multiple: true, default: [] },
         finish: { type: 'string', multiple: true, default: [] },
         markings: { type: 'string' },
@@ -126,14 +131,14 @@ function readFiles(values) {
   return Object.fromEntries(files)
 }
 
-// Write beside the target, then rename, so that a failed write never damages an existing PDF.
-async function save(output, pdf) {
+// Write beside the target, then rename, so that a failed write never damages an existing file.
+async function save(output, bytes) {
   if (output === '-') {
-    return new Promise((done, fail) => process.stdout.write(pdf, (error) => (error ? fail(error) : done())))
+    return new Promise((done, fail) => process.stdout.write(bytes, (error) => (error ? fail(error) : done())))
   }
   const partial = `${output}.${randomUUID()}.partial`
   try {
-    await writeFile(partial, pdf, { flag: 'wx', signal: stop.signal })
+    await writeFile(partial, bytes, { flag: 'wx', signal: stop.signal })
     await rename(partial, output)
   } finally {
     await rm(partial, { force: true })
@@ -154,19 +159,28 @@ async function main() {
   const docbook = isDocBook(job)
   if (docbook && !values.tools) throw new UsageError(`${job.document} is DocBook, so --tools is required.\n\n${HELP}`)
   if (!docbook && !values.browser) throw new UsageError(`${job.document ?? 'The document'} is HTML, so --browser is required.\n\n${HELP}`)
-  const pdf = await publish(job, {
+  if (values.layout !== undefined && !docbook) throw new UsageError('--layout can only be used with a DocBook document.')
+  if (values.stylesheet.length && !docbook) throw new UsageError('--stylesheet can only be used with a DocBook document.')
+  if (values.layout !== undefined && (values.layout === '-' || resolve(values.layout) === resolve(output))) {
+    throw new UsageError('--layout must be a file other than the output.')
+  }
+  const options = {
     fop: docbook ? await readTools(values.tools) : undefined,
     browser: docbook ? undefined : chromium(values.browser),
     root: dirname(jobFile),
     files: readFiles(values.file),
+    stylesheets: values.stylesheet.map((file) => resolve(file)),
     markings: values.markings ? loadMarkings(values.markings) : undefined,
     // Added policies cannot replace the environment policy here.
     policies: [environmentPolicy({ strict: values.strict }), ...values.policy.map(loadPolicy)],
     finishers: values.finish.map(loadFinisher),
     timeout: seconds * 1000,
     signal: stop.signal
-  })
+  }
+  if (values.layout === undefined) return save(output, await publish(job, options))
+  const { pdf, layout } = await publishWithLayout(job, options)
   await save(output, pdf)
+  await save(values.layout, Buffer.from(`${JSON.stringify(layout)}\n`))
 }
 
 main().catch((error) => {

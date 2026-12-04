@@ -14,9 +14,9 @@ Complete every item before tagging a release candidate. An unticked item is unfi
 ## Build and check
 
 - [ ] GitHub checks pass on the exact commit being released
-- [ ] Source and binary pass on the full browser and headless shell, using current Debian security updates
+- [ ] Source and binary pass on the full browser and headless shell, and with the DocBook tools, using current Debian security updates
 - [ ] Sample PDFs have been checked by eye, including marked documents
-- [ ] Node, esbuild, Chromium and font versions are recorded
+- [ ] Node, esbuild, Chromium, Java, Saxon, Jing, FOP, DocBook XSL, DocBook schema and font versions are recorded
 - [ ] Known limits are in the release notes
 
 ## Publish

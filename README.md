@@ -45,12 +45,38 @@ The tools are given in a JSON file. [ci/tools.json](ci/tools.json) has the paths
 ```
 
 - `page` gives the size, orientation, margins and page numbers, as for HTML. The markings are printed in the top and bottom margins, and the page number as "N / M" at the bottom right.
-- `styles` are XSL stylesheets that customise the DocBook XSL stylesheets, such as their [parameters](https://docbook.sourceforge.net/release/xsl/current/doc/fo/). They are imported in order, after Sheetfed's default house style, which uses the Liberation fonts. They cannot change the job's page settings, markings or page numbers. A style that brings pages of another size is refused. **A style is code:** it can read and write any file that the user running Sheetfed can. Use only styles that you trust. See [decision 0028](docs/decisions/0028-styles-as-data.md).
+- `page.parts` turns the pages of parts that start new pages, such as chapters and appendices, by `xml:id`: `"parts": { "appendix-b": { "orientation": "landscape" } }`. Everything inside them is turned too. To turn only a table on its page, use DocBook's `orient="land"`.
+- `styles` are data in the DocBook XSL stylesheets' own terms, after Sheetfed's default house style, which uses the Liberation fonts. Sheetfed writes the XSL, so styles are not code. Names that the stylesheets do not have are refused. See [decision 0028](docs/decisions/0028-styles-as-data.md).
+
+  ```json
+  "styles": {
+    "parameters": { "body.font.master": 10, "toc.section.depth": 1 },
+    "attributeSets": { "section.title.level1.properties": { "font-size": "16pt", "color": "#1F3864" } },
+    "roles": { "phrase": { "param": { "font-style": "italic" } } }
+  }
+  ```
+
+  - `parameters` are the stylesheets' [parameters](https://docbook.sourceforge.net/release/xsl/current/doc/fo/).
+  - `attributeSets` add XSL-FO properties to their attribute sets, and keep the rest.
+  - `roles` give XSL-FO properties to an element whose `role` has that word, such as `<phrase role="param">`.
+- For what data cannot do, the caller can add XSL stylesheets with `--stylesheet <file>`, or `stylesheets` in the library, as paths or bytes. They are imported in order, after `styles`. **An XSL stylesheet is code:** it can read and write any file that the user running Sheetfed can, so it can never be named in the job. Use only stylesheets that you trust. Neither styles nor stylesheets can change the job's page settings, markings or page numbers. Pages of another size are refused.
 - Sheetfed uses the DocBook XSL stylesheets for XSLT 1.0, not their successor xslTNG, whose print output needs a commercial formatter. See [decision 0027](docs/decisions/0027-docbook-xsl-and-fop-not-xsltng.md).
 - `fonts` are added to FOP's fonts. FOP also finds the fonts installed on the computer.
 - A part of the document chooses a marking from `markings.pages` with DocBook's `security` attribute: `<chapter security="annex">`. Only the document and the parts directly inside a set, book or part, such as chapters and appendices, start new pages, so only they can have a different marking.
+- Images can be PNG, JPEG, GIF or SVG files in the job folder, named by their path: `<imagedata fileref="images/logo.png"/>`. Each needs an `<alt>`, which screen readers read. An SVG image cannot refer to other files, or have scripts or text of its own. Their hashes are recorded in the metadata. Included files and other files that the document refers to are not supported yet.
 - `scripts`, `style`, `allowQuirksMode`, `page.border` and `page.padding` are only for HTML.
-- Images and other files that the document refers to are not supported yet.
+
+### Where each part is printed
+
+`--layout <file>`, or `publishWithLayout(job, options)` in the library, also gives where each part of the document with an `xml:id` is printed, so that a program can find the part at a point on a page. See [decision 0029](docs/decisions/0029-where-each-part-is-printed.md).
+
+```js
+const { pdf, layout } = await publishWithLayout(job, options)
+// layout.pages:   [{ page: 1, width: 595.28, height: 841.89, marking: null }]
+// layout.regions: [{ id: 'ac-2', page: 14, x: 56.7, y: 92.1, width: 481.9, height: 310.4, lines: [{ x, y, width, height }] }]
+```
+
+Lengths are in points, from the top left of the page, and pages are numbered from 1. Each id has a region on each page that it is printed on, covering its lines and those of the parts inside it. Text in headers and footers, and text without an id around it, has no region. Sheetfed matches every character of FOP's laid-out pages to the finished PDF, and refuses the job if they differ.
 
 ## Running and stopping
 
@@ -300,6 +326,8 @@ Sheetfed: {"sheetfed":"2026.12.01-rc1","browser":"HeadlessChrome/156.0.8078.79 @
 - Each job file is recorded with the SHA-256 hash of the bytes that were used, so a reader can check that they have the same document, stylesheets and scripts. Files that these load, fonts and `style` values are not recorded.
 - Names are those the job uses, never paths on this machine.
 - `page`, `markings` and `allowQuirksMode` are copied from the job. The marking text is recorded because records and data-loss-prevention systems can read it there. It stays in the metadata even if the pages' markings are later removed.
+
+For DocBook, `tools` gives the versions of FOP, Saxon, DocBook XSL and Java instead of `browser`. Images and fonts are recorded with their hashes, `styles` as they are, and the caller's XSL stylesheets as `stylesheets`, by name and hash.
 
 Set `"metadata": "minimal"` to record only the versions and the files' hashes, without names or settings. The entries are added to the end of Chromium's PDF as a standard PDF update, so Chromium's bytes are unchanged. They do not change whether a repeat run gives identical bytes. Finishers run afterwards and can change the metadata. See [decision 0023](docs/decisions/0023-metadata.md).
 

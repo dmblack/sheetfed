@@ -132,8 +132,9 @@ export function readExpectedText(fo) {
 }
 
 /**
- * Returns the laid-out pages in FOP's intermediate format, in order: [{ sequence, ids }]. sequence numbers the
- * page sequence that the page belongs to, from 0. ids are the ids of the elements that start on the page.
+ * Returns the laid-out pages in FOP's intermediate format, in order: [{ sequence, master, ids }]. sequence numbers
+ * the page sequence that the page belongs to, from 0. master is the name of its page master. ids are the ids of the
+ * elements that start on the page.
  */
 export function readLaidOutPages(intermediate) {
   const pages = []
@@ -141,11 +142,33 @@ export function readLaidOutPages(intermediate) {
   readXml(intermediate, {
     open(name, attributes) {
       if (name === 'page-sequence') sequence += 1
-      else if (name === 'page') pages.push({ sequence, ids: [] })
+      else if (name === 'page') pages.push({ sequence, master: attributes['page-master-name'] ?? '', ids: [] })
       else if (name === 'id' && attributes.name && pages.length) pages.at(-1).ids.push(attributes.name)
     }
   })
   return pages
+}
+
+/**
+ * Adds a copy of each page master and page sequence master, with the page turned: its width and height swapped. The
+ * copies are named with prefix, and refer to each other. Margins stay where they are, so the top margin is still at
+ * the top of the turned page.
+ */
+export function addTurnedPageMasters(fo, prefix) {
+  const set = /<fo:layout-master-set\b[^>]*>([^]*?)<\/fo:layout-master-set>/.exec(fo)
+  if (!set) throw new Error('The XSL-FO has no page masters.')
+  const copies = [...set[1].matchAll(/<fo:(simple-page-master|page-sequence-master)\b[^>]*>[^]*?<\/fo:\1>/g)].map(([master, kind]) => {
+    let copy = master.replace(/\b(master-name|master-reference)="([^"]*)"/g, (_, key, name) => `${key}="${prefix}${name}"`)
+    if (kind === 'simple-page-master') {
+      const width = /\bpage-width="([^"]*)"/.exec(master)?.[1]
+      const height = /\bpage-height="([^"]*)"/.exec(master)?.[1]
+      if (width === undefined || height === undefined) throw new Error('A page master in the XSL-FO has no page size.')
+      copy = copy.replace(/\bpage-width="[^"]*"/, `page-width="${height}"`).replace(/\bpage-height="[^"]*"/, `page-height="${width}"`)
+    }
+    return copy
+  })
+  const end = set.index + set[0].length - '</fo:layout-master-set>'.length
+  return `${fo.slice(0, end)}${copies.join('')}${fo.slice(end)}`
 }
 
 /**
@@ -164,4 +187,14 @@ export function findBrokenReferences(fo) {
     }
   })
   return [...new Set(references.filter(({ id }) => !ids.has(id)).map(({ where }) => where))]
+}
+
+/**
+ * Removes the named destinations that the DocBook XSL stylesheets make for ids that they then put on no element, such
+ * as the id of an inline image. A named destination only lets a link from outside the PDF open it at that place, so
+ * nothing is printed differently. Page numbers and links inside the document are kept, and checked.
+ */
+export function removeLostDestinations(fo) {
+  const ids = new Set([...fo.matchAll(/<fo:[^>]*?\sid="([^"]*)"/g)].map(([, id]) => id))
+  return fo.replace(/<fox:destination internal-destination="([^"]*)"\s*\/>/g, (tag, id) => (ids.has(id) ? tag : ''))
 }

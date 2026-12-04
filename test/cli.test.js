@@ -54,7 +54,8 @@ test('each kind of failure has its own exit code and leaves no PDF', async () =>
   assert.equal(existsSync(output), false)
 })
 
-test('a DocBook job needs --tools, and is published with them', async () => {
+// It publishes twice, so it can take longer than other tests when every test runs at once.
+test('a DocBook job needs --tools, and is published with them', { timeout: 90_000 }, async () => {
   assert.ok(process.env.FOP_TOOLS, 'Set FOP_TOOLS to a JSON file with the paths of the DocBook tools.')
   writeFileSync(path('article.xml'), '<?xml version="1.0" encoding="UTF-8"?><article xmlns="http://docbook.org/ns/docbook" version="5.0"><title>T</title><para>From DocBook.</para></article>')
   writeFileSync(path('docbook.json'), JSON.stringify({ document: 'article.xml', markings: { classification: 'OFFICIAL' }, page: { margins: '20mm' }, target: { type: 'pdf' } }))
@@ -68,6 +69,12 @@ test('a DocBook job needs --tools, and is published with them', async () => {
   assert.equal(published.code, 0, published.err)
   assert.equal(published.out.subarray(0, 5).toString(), '%PDF-')
   assert.equal(existsSync(path('docbook.pdf')), false)
+  const laidOut = await run([path('docbook.json'), path('docbook.pdf'), '--tools', resolve(process.env.FOP_TOOLS), '--layout', path('layout.json')])
+  assert.equal(laidOut.code, 0, laidOut.err)
+  const { pages, regions } = JSON.parse(readFileSync(path('layout.json'), 'utf8'))
+  assert.deepEqual([pages.length, pages[0].marking, regions], [1, null, []])
+  const same = await run([path('docbook.json'), path('docbook.pdf'), '--tools', resolve(process.env.FOP_TOOLS), '--layout', path('docbook.pdf')])
+  assert.deepEqual([same.code, same.err.trim()], [2, '--layout must be a file other than the output.'])
 })
 
 test('help and version go to standard output', async () => {

@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
-import { extname } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { basename, extname } from 'node:path'
 import { findMissingCharacters } from './characters.js'
 import { publishDocBook } from './docbook.js'
 import { changesPageCounter, findUnsupported } from './features.js'
 import { findLostContent, readPageKinds } from './guard.js'
-import { JobError, reader, refuseAll, validate } from './job.js'
+import { isDocBook, JobError, reader, refuseAll, validate } from './job.js'
 import { environmentPolicy } from './markings/environment-policy.js'
 import { createMarkings } from './markings/markings.js'
 import { addMetadata, describe } from './metadata.js'
@@ -16,7 +17,7 @@ import { findHiddenText } from './visible.js'
 import { untilStopped } from './stop.js'
 import { VERSION } from './version.js'
 
-export { createMarkings, environmentPolicy, JobError, PolicyError }
+export { createMarkings, environmentPolicy, isDocBook, JobError, PolicyError }
 
 const ORIGIN = 'https://document.invalid'
 const TYPES = {
@@ -33,6 +34,9 @@ const url = (path) => `${ORIGIN}/${path.split('/').map(encodeURIComponent).join(
  * the PDF bytes.
  *
  * fop        For DocBook: the tools that publish it, from fop() in fop.js. See docbook.js.
+ * stylesheets  For DocBook: XSL stylesheets that customise the DocBook XSL stylesheets, as paths or Uint8Arrays.
+ *            They are code, with the access of whoever runs Sheetfed, so they come from the caller, never from the
+ *            job. They are imported in order, after the job's styles.
  * browser    For HTML: function that returns a new DevTools connection: { send, on, close }. See chromium.js.
  *            send(method, params, sessionId) returns a promise. on(method, listener) receives event params.
  *            close() ends the browser, rejects unfinished calls and resolves when cleanup is done.
@@ -45,22 +49,44 @@ const url = (path) => `${ORIGIN}/${path.split('/').map(encodeURIComponent).join(
  * timeout    Time limit for the whole job, including policies and finishers, in milliseconds.
  * signal     Optional AbortSignal that stops the job and still closes the browser.
  */
-export async function publish(input, { timeout = 120_000, signal, ...options }) {
+export async function publish(input, options) {
+  return (await run(input, options, false)).pdf
+}
+
+/**
+ * Publishes a DocBook document like publish, and also returns where each part of the document with an id is
+ * printed, so that a program can find the part at a point on a page: { pdf, layout: { pages, regions } }.
+ *
+ * pages    [{ page, width, height, marking }], with pages numbered from 1 and sizes in points. marking is the
+ *          name in markings.pages that the page is marked with, or null for the usual marking or none.
+ * regions  [{ id, page, x, y, width, height, lines: [{ x, y, width, height }] }]: for each xml:id of the document,
+ *          the box around its text on each page that has some, and the box around each of its lines there. They
+ *          are in points from the top left of the page. A part that continues on another page has a region on each.
+ *
+ * The layout is of the PDF before the finishers run. Only text is in a region, not borders, backgrounds or images,
+ * and text that the stylesheets add, such as a list number, is in the region of the part it is printed in. If the
+ * PDF does not have the same text as the pages that FOP laid out, the job is refused.
+ */
+export async function publishWithLayout(input, options) {
+  return run(input, options, true)
+}
+
+async function run(input, { timeout = 120_000, signal, ...options }, layout) {
   if (!(Number.isFinite(timeout) && timeout > 0)) throw new Error('timeout must be a number of milliseconds above 0.')
   const limit = new AbortController()
   const timer = setTimeout(() => limit.abort(new Error(`Publishing timed out after ${timeout / 1000} seconds.`)), timeout)
   try {
-    return await publishJob(input, options, signal ? AbortSignal.any([signal, limit.signal]) : limit.signal)
+    return await publishJob(input, options, signal ? AbortSignal.any([signal, limit.signal]) : limit.signal, layout)
   } finally {
     clearTimeout(timer)
   }
 }
 
-// DocBook documents are XML. Everything else is HTML.
-export const isDocBook = (job) => /\.(xml|dbk)$/i.test(job?.document ?? '')
 
-async function publishJob(input, { fop, browser, root, files, markings = createMarkings(), policies = [environmentPolicy()], finishers = [] }, signal) {
+async function publishJob(input, { fop, browser, root, files, stylesheets = [], markings = createMarkings(), policies = [environmentPolicy()], finishers = [] }, signal, layout) {
   const docbook = isDocBook(input)
+  if (layout && !docbook) throw new Error('Where each part is printed can only be given for a DocBook document.')
+  if (stylesheets.length && !docbook) throw new Error('XSL stylesheets can only be used with a DocBook document.')
   if (docbook && !fop) throw new Error('This document is DocBook, so the FOP tools are required.')
   if (!docbook && typeof browser !== 'function') throw new Error('This document is HTML, so a browser function is required.')
   if (!root) throw new Error('A root folder is required.')
@@ -72,13 +98,23 @@ async function publishJob(input, { fop, browser, root, files, markings = createM
   const read = await reader(root, files)
 
   let pdf
+  let laidOut
   if (docbook) {
-    const published = await untilStopped(signal, () => publishDocBook(job, { tools: fop, read, marks, signal }), 0)
+    const supplied = await Promise.all(stylesheets.map(async (stylesheet, index) => {
+      const bytes = typeof stylesheet === 'string' ? await readFile(stylesheet) : stylesheet
+      if (!(bytes instanceof Uint8Array)) throw new Error('Each of stylesheets must be a path or a Uint8Array.')
+      return { name: typeof stylesheet === 'string' ? basename(stylesheet) : `stylesheet-${index + 1}`, bytes }
+    }))
+    const published = await untilStopped(signal, () => publishDocBook(job, { tools: fop, read, marks, signal, layout, stylesheets: supplied.map(({ bytes }) => bytes) }), 0)
+    laidOut = published.layout
     pdf = setFopFileId(job.target.date ? setFopDates(published.pdf, job.target.date) : published.pdf)
     const tools = `${published.tools.fop}; ${published.tools.saxon}; DocBook XSL ${published.tools.docbookXsl}; Java ${published.tools.java}`
     pdf = addMetadata(pdf, {
       producer: `Sheetfed ${VERSION}; ${published.tools.fop}`,
-      details: describe(job, { version: VERSION, tools, hashes: published.hashes })
+      details: describe(job, {
+        version: VERSION, tools, hashes: published.hashes, images: published.images,
+        stylesheets: supplied.map(({ name, bytes }) => ({ name, hash: createHash('sha256').update(bytes).digest('hex') }))
+      })
     })
   } else {
     const printed = await print(job, { browser, read, marks, signal })
@@ -92,7 +128,7 @@ async function publishJob(input, { fop, browser, root, files, markings = createM
     pdf = Buffer.from(await untilStopped(signal, () => run(pdf, structuredClone(job), read, signal)))
     if (!pdf.subarray(0, 5).equals(Buffer.from('%PDF-'))) throw new Error(`Finisher "${name}" did not return a PDF.`)
   }
-  return pdf
+  return layout ? { pdf, layout: laidOut } : { pdf }
 }
 
 const BOX = /^((top|bottom)-(left-corner|left|center|right|right-corner)|(left|right)-(top|middle|bottom))$/
