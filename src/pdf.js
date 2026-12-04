@@ -4,6 +4,10 @@ const multiply = ([a, b, c, d, e, f], [A, B, C, D, E, F]) => [
   a * A + b * C, a * B + b * D, c * A + d * C, c * B + d * D, e * A + f * C + E, e * B + f * D + F
 ]
 const IDENTITY = [1, 0, 0, 1, 0, 0]
+// The commands that end a path, and so start a clip made with it.
+const PAINT = new Set(['n', 'S', 's', 'f', 'F', 'f*', 'B', 'B*', 'b', 'b*'])
+const apply = ([a, b, c, d, e, f], x, y) => [a * x + c * y + e, b * x + d * y + f]
+const intersect = (one, two) => [Math.max(one[0], two[0]), Math.max(one[1], two[1]), Math.min(one[2], two[2]), Math.min(one[3], two[3])]
 const TOKEN = /<<(?:[^<>()]|<[0-9A-Fa-f\s]*>|\((?:\\[^]|[^\\()])*\))*>>|<([0-9A-Fa-f\s]*)>|\((?:\\[^]|[^\\()])*\)|[[\]]|\/[^\s/[\]<>()]*|[-+]?(?:\d+\.?\d*|\.\d+)|[A-Za-z'"][A-Za-z0-9*'"]*/g
 
 /**
@@ -15,10 +19,12 @@ const TOKEN = /<<(?:[^<>()]|<[0-9A-Fa-f\s]*>|\((?:\\[^]|[^\\()])*\))*>>|<([0-9A-
  * readItems     Returns the text and images on a page: [{ kind, bottom, top, missing }]. Positions are in
  *               points from the bottom of the page. missing is true for text without a usable character.
  * readText      Returns the text drawn on a page, in the order it is drawn: [{ text, mcid, stream, clipped,
- *               unknown, block }]. block numbers each text object (BT to ET) on the page, such as one line of a
- *               piece of text or a shadow of it. mcid links it to the structure, or is null. stream is the form it is in, if that form
- *               has its own links, or null. clipped is true for text drawn inside a clip, such as the page's
- *               content area. unknown is true if a character cannot be identified.
+ *               unknown, block, clip, shape }]. mcid links it to the structure, or is null. stream is the form it
+ *               is in, if that form has its own links, or null. clipped is true for text drawn inside a clip, such
+ *               as the page's content area. unknown is true if a character cannot be identified. block numbers
+ *               each text object (BT to ET) on the page, such as one line of a piece of text or a shadow of it.
+ *               clip is a box around the part of the page where it can be seen, and shape() returns where each
+ *               of its glyphs is.
  * readStructure Returns each piece of text in the structure, in reading order: [{ type, parts }], or null if
  *               the PDF has no structure. Each part is [page, mcid, stream]. A piece that continues on another
  *               page has a part on each page.
@@ -165,22 +171,38 @@ export function readPdf(pdf) {
 
     // marks holds the marked content around the current command. The innermost MCID links it to the structure.
     // An MCID inside a form belongs to that form, which is stream. clipped is true inside a clip, such as the one
-    // Chromium puts around each page's content area.
-    function readContent(object, base, depth, marks, clippedBase, stream) {
+    // Chromium puts around each page's content area. clip is a box around the area that can be seen, in points:
+    // [left, bottom, right, top]. Each clip path counts as its box, so the area can be larger than it really is.
+    function readContent(object, base, depth, marks, clippedBase, clipBase, stream) {
       if (depth > 50) fail('its content is nested too deeply')
       const images = readResources(object, 'XObject')
       const fonts = readResources(object, 'Font')
       const saved = []
       let current = base
       let clipped = clippedBase
+      let clip = clipBase
+      let path = null
+      let clipping = false
       let line = IDENTITY
+      let text = IDENTITY
       let font = null
       let size = 0
       let values = []
+      const point = (x, y) => {
+        const across = current[0] * x + current[2] * y + current[4]
+        const up = current[1] * x + current[3] * y + current[5]
+        if (!path) path = [across, up, across, up]
+        else {
+          if (across < path[0]) path[0] = across
+          if (up < path[1]) path[1] = up
+          if (across > path[2]) path[2] = across
+          if (up > path[3]) path[3] = up
+        }
+      }
       for (const [token, hex] of readStream(object).matchAll(TOKEN)) {
-        if (hex !== undefined) { values.push(hex.replace(/\s/g, '')); continue }
+        if (hex !== undefined) { values.push(`<${hex.replace(/\s/g, '')}>`); continue }
         if (!/^[A-Za-z'"]/.test(token)) { values.push(token); continue }
-        const numbers = () => values.slice(-6).map(Number)
+        const numbers = (count = 6) => values.slice(-count).map(Number)
         if (token === 'BDC' || token === 'BMC') {
           const properties = token === 'BDC' ? values.at(-1) ?? '' : ''
           const mcid = /\/MCID\s+(\d+)/.exec(properties)?.[1]
@@ -193,37 +215,81 @@ export function readPdf(pdf) {
         } else if (token === 'EMC') {
           if (!marks.length) fail('its marked content is not balanced')
           marks.pop()
-        } else if (token === 'q') saved.push([current, clipped])
-        else if (token === 'Q') [current, clipped] = saved.pop() ?? fail('its content is not balanced')
-        else if (token === 'W' || token === 'W*') clipped = true
+        } else if (token === 'q') saved.push([current, clipped, clip])
+        else if (token === 'Q') [current, clipped, clip] = saved.pop() ?? fail('its content is not balanced')
         else if (token === 'cm') current = multiply(numbers(), current)
-        else if (token === 'BT') {
+        else if (token === 'm' || token === 'l') point(...numbers(2))
+        else if (token === 'c' || token === 'v' || token === 'y') {
+          const list = numbers(token === 'c' ? 6 : 4)
+          for (let at = 0; at < list.length; at += 2) point(list[at], list[at + 1])
+        } else if (token === 're') {
+          const [x, y, width, height] = numbers(4)
+          for (const [across, up] of [[x, y], [x + width, y], [x, y + height], [x + width, y + height]]) point(across, up)
+        } else if (token === 'W' || token === 'W*') {
+          clipped = true
+          clipping = true
+        } else if (PAINT.has(token)) {
+          // A clip starts when the path is used.
+          if (clipping) clip = intersect(clip, path ?? [0, 0, 0, 0])
+          clipping = false
+          path = null
+        } else if (token === 'BT') {
           line = IDENTITY
+          text = IDENTITY
           block += 1
-        }
-        else if (token === 'Tm') line = numbers()
-        else if (token === 'Td') line = multiply([1, 0, 0, 1, ...values.slice(-2).map(Number)], line)
-        else if (token === 'Tf') {
+        } else if (token === 'Tm') {
+          line = numbers()
+          text = line
+        } else if (token === 'Td') {
+          line = multiply([1, 0, 0, 1, ...numbers(2)], line)
+          text = line
+        } else if (token === 'Tf') {
           font = fonts.get(values.at(-2)?.slice(1)) ?? fail('a font is missing')
           size = Number(values.at(-1))
         } else if (token === 'Tj' || token === 'TJ') {
-          const width = /\/Subtype\s*\/Type0/.test(readObject(font ?? fail('text has no font')).dictionary) ? 4 : 2
-          const codes = values.filter((value) => /^[0-9A-Fa-f]+$/.test(value)).join('')
-          const glyphs = codes.match(new RegExp(`.{${width}}`, 'g')) ?? (codes ? fail('text has an unexpected format') : [])
+          const { bytes, widths } = readWidths(font ?? fail('text has no font'))
           if (values.some((value) => value.startsWith('('))) fail('text has an unexpected format')
+          // Each glyph's start and advance across the text, in points before the text matrix.
+          const glyphs = []
+          const starts = []
+          const advances = []
+          let across = 0
+          for (const value of token === 'Tj' ? values.slice(-1) : values.slice(values.lastIndexOf('[') + 1)) {
+            if (/^[-+.\d]/.test(value)) { across -= (Number(value) / 1000) * size; continue }
+            if (!value.startsWith('<')) continue
+            for (const glyph of value.slice(1, -1).match(new RegExp(`.{${bytes * 2}}`, 'g')) ?? (value ? fail('text has an unexpected format') : [])) {
+              const advance = widths(parseInt(glyph, 16)) * size
+              glyphs.push(glyph)
+              starts.push(across)
+              advances.push(advance)
+              across += advance
+            }
+          }
           const missing = glyphs.some((glyph) => /^0+$/.test(glyph))
           const mark = marks.findLast((item) => item?.mcid !== undefined)
           const actual = marks.findLast((item) => item?.actual !== undefined) ?? null
-          // The exact width only matters for rotated text.
-          add('text', multiply(line, current), 0, -0.25 * size, glyphs.length * size * 0.6, 0.85 * size, { missing, font, glyphs, mcid: mark?.mcid ?? null, stream: mark?.stream ?? null, clipped, actual, block })
-        } else if (['TD', 'T*', "'", '"', 'BI'].includes(token)) fail(`it uses the ${token} command`)
+          const matrix = multiply(text, current)
+          add('text', matrix, 0, -0.25 * size, Math.max(across, 0), 0.85 * size, {
+            missing, font, glyphs, mcid: mark?.mcid ?? null, stream: mark?.stream ?? null, clipped, actual, block,
+            matrix, size, starts, advances, clip
+          })
+          text = multiply([1, 0, 0, 1, across, 0], text)
+        } else if (['TD', 'T*', "'", '"', 'BI', 'Tc', 'Tw', 'Tz', 'Ts'].includes(token)) fail(`it uses the ${token} command`)
         else if (token === 'Do') {
           const number = images.get(values.at(-1)?.slice(1)) ?? fail('an image is missing')
           const item = readObject(number)
           if (/\/Subtype\s*\/Image/.test(item.dictionary)) add('image', current, 0, 0, 1, 1)
           else {
             const own = /\/Matrix\s*\[([^\]]*)\]/.exec(item.dictionary)?.[1].trim().split(/\s+/).map(Number) ?? IDENTITY
-            readContent(item, multiply(own, current), depth + 1, [...marks], clipped, number)
+            const matrix = multiply(own, current)
+            // A form is clipped to its box.
+            const box = /\/BBox\s*\[([^\]]*)\]/.exec(item.dictionary)?.[1].trim().split(/\s+/).map(Number)
+            const corners = box && [[box[0], box[1]], [box[2], box[1]], [box[0], box[3]], [box[2], box[3]]].map(([x, y]) => apply(matrix, x, y))
+            const formClip = corners ? intersect(clip, [
+              Math.min(...corners.map(([x]) => x)), Math.min(...corners.map(([, y]) => y)),
+              Math.max(...corners.map(([x]) => x)), Math.max(...corners.map(([, y]) => y))
+            ]) : clip
+            readContent(item, matrix, depth + 1, [...marks], clipped, formClip, number)
           }
         }
         values = []
@@ -232,7 +298,8 @@ export function readPdf(pdf) {
     const { dictionary } = readObject(pageNumbers[page])
     const content = reference(dictionary, 'Contents') ?? fail('a page has no content')
     const marks = []
-    readContent({ ...readObject(content), dictionary: dictionary + readObject(content).dictionary }, IDENTITY, 0, marks, false, null)
+    const { width, height } = pages[page]
+    readContent({ ...readObject(content), dictionary: dictionary + readObject(content).dictionary }, IDENTITY, 0, marks, false, [0, 0, width, height], null)
     if (marks.length) fail('its marked content is not balanced')
     return items
   }
@@ -289,20 +356,95 @@ export function readPdf(pdf) {
     }
     return unicode.get(font)
   }
+  // Each font's glyph advances, in text space units for a font size of 1, and its code length in bytes.
+  const widthCache = new Map()
+  function readWidths(font) {
+    if (!widthCache.has(font)) {
+      const own = readObject(font).dictionary
+      const array = (source, name) => {
+        const found = new RegExp(`/${name}\\s*(?:(\\d+) 0 R|\\[((?:[^[\\]]|\\[[^\\]]*\\])*)\\])`).exec(source)
+        return found && (found[1] ? readObject(Number(found[1])).dictionary.trim().replace(/^\[|\]$/g, '') : found[2])
+      }
+      if (/\/Subtype\s*\/Type0/.test(own)) {
+        const descendant = readObject(Number((/\/DescendantFonts\s*\[\s*(\d+) 0 R/.exec(own) ?? fail('a font has no glyphs'))[1])).dictionary
+        const fallback = Number(/\/DW\s+([\d.]+)/.exec(descendant)?.[1] ?? 1000)
+        const widths = new Map()
+        // /W lists a first code and an array of widths, or a first code, a last code and one width.
+        const list = (array(descendant, 'W') ?? '').match(/\[[^\]]*\]|[-+.\d]+/g) ?? []
+        for (let at = 0; at < list.length;) {
+          const first = Number(list[at])
+          if (list[at + 1]?.startsWith('[')) {
+            list[at + 1].slice(1, -1).trim().split(/\s+/).filter(Boolean).forEach((width, index) => widths.set(first + index, Number(width)))
+            at += 2
+          } else {
+            const last = Number(list[at + 1])
+            if (!(last >= first) || last - first > 0xffff) fail('a font has unexpected widths')
+            for (let code = first; code <= last; code += 1) widths.set(code, Number(list[at + 2]))
+            at += 3
+          }
+        }
+        widthCache.set(font, { bytes: 2, widths: (code) => (widths.get(code) ?? fallback) / 1000 })
+      } else {
+        const first = Number(/\/FirstChar\s+(\d+)/.exec(own)?.[1] ?? fail('a font has no widths'))
+        const widths = (array(own, 'Widths') ?? fail('a font has no widths')).trim().split(/\s+/).map(Number)
+        const scale = Number(/\/FontMatrix\s*\[\s*([-+.\d]+)/.exec(own)?.[1] ?? 0.001)
+        widthCache.set(font, {
+          bytes: 1,
+          widths: (code) => (widths[code - first] ?? fail('a font has no width for a glyph')) * Math.abs(scale)
+        })
+      }
+    }
+    return widthCache.get(font)
+  }
+
   function readText(page) {
     const shown = new Set()
-    return readItems(page).filter(({ kind }) => kind === 'text').map(({ font, glyphs, mcid, stream, clipped, actual, block }) => {
+    return readItems(page).filter(({ kind }) => kind === 'text').map((item) => {
+      const { font, glyphs, mcid, stream, clipped, actual, block, clip } = item
+      const shape = (characters) => () => readShape(item, characters)
       // ActualText replaces all the glyphs inside it, so it is used once.
       if (actual) {
         const text = shown.has(actual) ? '' : actual.actual
         shown.add(actual)
-        return { text, mcid, stream, clipped, unknown: false, block }
+        return { text, mcid, stream, clipped, unknown: false, block, clip, shape: shape(glyphs.map((glyph) => `#${glyph}`)) }
       }
       const map = readUnicode(font)
       // Chromium maps a glyph to U+0000 when it does not know its characters.
       const characters = glyphs.map((glyph) => map.get(parseInt(glyph, 16))).map((character) => (character === '\0' ? undefined : character))
-      return { text: characters.map((character) => character ?? '\ufffd').join(''), mcid, stream, clipped, unknown: characters.includes(undefined), block }
+      return {
+        text: characters.map((character) => character ?? '\ufffd').join(''), mcid, stream, clipped,
+        unknown: characters.includes(undefined), block, clip, shape: shape(characters.map((character) => character ?? '\ufffd'))
+      }
     })
+  }
+
+  // Where each glyph that can be seen is, in points: [{ character, core, box, aligned }]. core is the corners of the
+  // middle of the glyph, from its baseline to half its height, which must be inside the clip for the glyph to be
+  // read. box is [left, bottom, right, top] around a little more of it, to find glyphs drawn over each other.
+  // aligned is false for rotated or slanted text, whose box is larger than the glyph.
+  function readShape({ matrix, size, starts, advances }, characters) {
+    const [a, b, c, d] = matrix
+    const aligned = (Math.abs(b) < 0.01 * Math.abs(a) && Math.abs(c) < 0.3 * Math.abs(d))
+      || (Math.abs(a) < 0.01 * Math.abs(b) && Math.abs(d) < 0.3 * Math.abs(c))
+    const shapes = []
+    characters.forEach((character, index) => {
+      const width = advances[index]
+      // Spaces and marks without their own width cannot be seen or cut off on their own.
+      if (/^\s+$/u.test(character) || width < 0.05 * size) return
+      const left = starts[index] + 0.15 * width
+      const right = starts[index] + 0.85 * width
+      const corners = (bottom, top) => [apply(matrix, left, bottom), apply(matrix, right, bottom), apply(matrix, left, top), apply(matrix, right, top)]
+      const outer = corners(-0.1 * size, 0.65 * size)
+      const box = [Infinity, Infinity, -Infinity, -Infinity]
+      for (const [x, y] of outer) {
+        if (x < box[0]) box[0] = x
+        if (y < box[1]) box[1] = y
+        if (x > box[2]) box[2] = x
+        if (y > box[3]) box[3] = y
+      }
+      shapes.push({ character, core: corners(0, 0.5 * size), box, aligned })
+    })
+    return shapes
   }
 
   // Walks the structure in reading order. Each element that has its own marked content is a piece of text.

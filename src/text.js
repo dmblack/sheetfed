@@ -10,11 +10,23 @@
  * each piece of text, because Chromium draws some scripts in a different order. Text added by CSS, such as
  * list numbers, can hide the loss of identical text. This is a guard rail, not a guarantee.
  */
-export function findMissingText(expected, { pages, readText, readStructure }) {
+export function findMissingText(expected, document) {
+  return matchText(expected, document).problems
+}
+
+/**
+ * Compares the text like findMissingText. Also returns owners: the drawn text of each piece that must be
+ * printed, so that the drawn text can be checked further: [{ where, sources: [{ page, item }] }]. item is
+ * from readText.
+ */
+export function matchText(expected, { pages, readText, readStructure }) {
   const drawn = pages.map((_, page) => readText(page))
   const unreadable = drawn.flatMap((items, page) => (items.some(({ unknown }) => unknown) ? [page + 1] : []))
   if (unreadable.length) {
-    return [`Some text on page ${list(unreadable)} uses a font that does not say which characters it shows, so the PDF cannot be checked for missing text`]
+    return {
+      problems: [`Some text on page ${list(unreadable)} uses a font that does not say which characters it shows, so the PDF cannot be checked for missing text`],
+      owners: []
+    }
   }
 
   // Chromium links each piece of text in the document to its marked content on each page. Without the links,
@@ -22,9 +34,13 @@ export function findMissingText(expected, { pages, readText, readStructure }) {
   const id = (page, mcid, stream) => `${page} ${stream} ${mcid}`
   // Each piece of marked content, as the text objects (BT to ET) it is drawn in.
   const marked = new Map()
+  const sources = new Map()
   drawn.forEach((items, page) => {
-    for (const { text, mcid, stream, block } of items) {
+    for (const item of items) {
+      const { text, mcid, stream, block } = item
       if (mcid === null) continue
+      if (!sources.has(id(page, mcid, stream))) sources.set(id(page, mcid, stream), [])
+      sources.get(id(page, mcid, stream)).push({ page, item })
       const blocks = marked.get(id(page, mcid, stream)) ?? []
       if (blocks.at(-1)?.block === block) blocks.at(-1).text += text
       else blocks.push({ block, text })
@@ -42,7 +58,12 @@ export function findMissingText(expected, { pages, readText, readStructure }) {
     // List numbers and bullets are added by CSS, so the document does not have them.
     if (type === 'Lbl') continue
     const blocks = parts.flatMap((part) => marked.get(id(...part)) ?? []).map(({ text }) => normalize(text)).filter(Boolean)
-    if (blocks.length) found.push({ text: blocks.join(''), blocks, plain: new Map(), page: parts[0][0], tagged: true, used: false })
+    if (blocks.length) {
+      found.push({
+        text: blocks.join(''), blocks, plain: new Map(), page: parts[0][0], tagged: true, used: false,
+        sources: parts.flatMap((part) => sources.get(id(...part)) ?? []), where: null
+      })
+    }
   }
   // Chromium draws each shadow or stroke as a copy of the text object next to it, and emphasis marks as text
   // objects of their own. For text that has them, plain(item, copies) leaves them out. Text whose lines are the
@@ -67,14 +88,20 @@ export function findMissingText(expected, { pages, readText, readStructure }) {
   // every clip is in the page margins, where the document's own text cannot be.
   drawn.forEach((items, page) => {
     let run = ''
+    let runSources = []
     const end = () => {
       const text = normalize(run)
-      if (text) found.push({ text, page, tagged: false, used: false })
+      if (text) found.push({ text, page, tagged: false, used: false, sources: runSources, where: null })
       run = ''
+      runSources = []
     }
-    for (const { text, mcid, stream, clipped } of items) {
+    for (const item of items) {
+      const { text, mcid, stream, clipped } = item
       if (mcid !== null && linked.has(id(page, mcid, stream))) end()
-      else if (clipped) run += text
+      else if (clipped) {
+        run += text
+        runSources.push({ page, item })
+      }
     }
     end()
   })
@@ -123,6 +150,7 @@ export function findMissingText(expected, { pages, readText, readStructure }) {
       item.text = ''
       item.used = true
       piece.page = item.page
+      own(item, piece)
     } else remaining.push(piece)
   }
 
@@ -136,6 +164,7 @@ export function findMissingText(expected, { pages, readText, readStructure }) {
       withEffects.text = plain(withEffects, piece.copies).replace(text, '\0')
       withEffects.used = true
       piece.page = withEffects.page
+      own(withEffects, piece)
       continue
     }
     const repeated = found.find((item) => item.text.length > text.length && item.text.length % text.length === 0
@@ -145,6 +174,7 @@ export function findMissingText(expected, { pages, readText, readStructure }) {
       piece.page = repeated.page
       repeated.text = ''
       repeated.used = true
+      own(repeated, piece)
       continue
     }
     const containing = found.find((item) => item.text.includes(text))
@@ -152,6 +182,7 @@ export function findMissingText(expected, { pages, readText, readStructure }) {
       containing.text = containing.text.replace(text, '\0')
       containing.used = true
       piece.page = containing.page
+      own(containing, piece)
     } else if (piece.optional) {
       continue
     } else if (piece.image) {
@@ -164,6 +195,7 @@ export function findMissingText(expected, { pages, readText, readStructure }) {
         problems.push(`${piece.where} is printed with parts repeated, or with extra text${near(mixed.page)}`)
         mixed.text = ''
         mixed.used = true
+        own(mixed, piece)
         continue
       }
       const before = wanted.slice(0, wanted.indexOf(piece)).findLast(({ page }) => page !== null)
@@ -175,7 +207,13 @@ export function findMissingText(expected, { pages, readText, readStructure }) {
     const extra = item.text.replaceAll('\0', '')
     if (item.tagged && item.used && extra) problems.push(`Text on page ${item.page + 1} is printed more than once, or with extra text: "${extra.slice(0, 40)}"`)
   }
-  return problems
+  const owners = found.filter(({ where }) => where).map(({ where, sources }) => ({ where, sources }))
+  return { problems, owners }
+}
+
+// Text that must be printed is checked further. Text that may be hidden is not.
+function own(item, piece) {
+  if (!piece.optional) item.where ??= piece.where
 }
 
 // Removes what hyphenation, line breaks and text-transform can change.

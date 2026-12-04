@@ -203,7 +203,7 @@ test('a PDF that is rewritten without changes is published', async () => {
 
 test('text removed from the finished PDF is refused', async () => {
   const remove = changeText(1, 3, () => '')
-  await assert.rejects(run(job(body), remove), /Some text in the finished PDF is missing, repeated or cannot be checked:[^]*<p> "Paragraph \d+: [^"]*" is missing\. It should be on or after page 2[^]*\nChromium can lose or repeat text where pages break/)
+  await assert.rejects(run(job(body), remove), /Some text in the finished PDF is missing, repeated, cut off, printed over other text or cannot be checked:[^]*<p> "Paragraph \d+: [^"]*" is missing\. It should be on or after page 2[^]*\nChromium can lose or repeat text where pages break/)
   assert.ok(remove.changes > 0)
 })
 
@@ -222,6 +222,27 @@ test('text printed twice in the finished PDF is refused', async () => {
   const parts = changeText(0, 2, (command) => command + command)
   await assert.rejects(run(job(body), parts), /<p> "Paragraph \d+: [^"]*" is printed with parts repeated, or with extra text \(starting on page 1\)/)
   assert.ok(parts.changes > 1)
+})
+
+test('text moved out of what the page shows is refused', async () => {
+  const away = changeText(0, 2, (command) => command.replace(/(-?[\d.]+) Tm$/, (_, y) => `${Number(y) + 5000} Tm`), /1 0 0 -1 -?[\d.]+ -?[\d.]+ Tm/gm)
+  await assert.rejects(run(job(body), away), /<p> "Paragraph \d+: [^"]*" is printed on page 1, but outside the part of the page that is shown/)
+  assert.ok(away.changes > 0)
+})
+
+test('text that Chromium cuts where pages break is refused', async () => {
+  const lead = `<p style="height:880px;margin:0">${words(10)}</p>`
+  await assert.rejects(run(job(`${lead}<div style="display:inline-block">${words(3000, 10)}</div>`), (content) => content),
+    /<div> "W10 W11[^"]*" is cut off at the bottom of page \d+[^]*\nChromium cuts content that it cannot split where pages break/)
+  const moved = `<p style="margin:0 0 30px">${words(10)}</p><h2 style="break-before:page;margin-top:-20px">Heading</h2><p>${words(40, 10)}</p>`
+  await assert.rejects(run(job(moved), (content) => content), /<h2> "Heading" is cut off at the bottom of page 1/)
+})
+
+test('text printed over other text is refused', async () => {
+  // The lines are half a line apart, which the content check allows.
+  const overflow = `<body style="margin:0;font:16px/1.4 serif"><p style="height:880px;margin:0">${words(10)}</p>`
+    + `<div style="height:40px">${words(3000, 10)}</div><p>${words(50, 3010)}</p>`
+  await assert.rejects(run(job(overflow), (content) => content), /<p> "W3010 W3011[^"]*" is printed over <div> "W10 W11[^"]*" on page 2/)
 })
 
 test('text in the finished PDF that cannot be identified is refused', async () => {

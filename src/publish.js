@@ -10,7 +10,8 @@ import { addMetadata, describe } from './metadata.js'
 import { readPdf } from './pdf.js'
 import { applyPolicies, PolicyError } from './policy.js'
 import { addReferences } from './references.js'
-import { findMissingText } from './text.js'
+import { matchText } from './text.js'
+import { findHiddenText } from './visible.js'
 import { untilStopped } from './stop.js'
 import { VERSION } from './version.js'
 
@@ -325,12 +326,20 @@ async function render(job, { send, on }, read, marks) {
   const missing = await findMissingCharacters(printed, evaluate)
   if (missing) throw new JobError(missing)
   if (!expected) throw new Error('The text to print was not collected.')
-  const lostText = findMissingText(expected, printed)
-  const atBreaks = lostText.some((problem) => / is missing| printed /.test(problem))
-  refuseAll('Some text in the finished PDF is missing, repeated or cannot be checked', lostText, atBreaks
-    ? 'Chromium can lose or repeat text where pages break, without an error. Different page margins, or removing ' +
-      'orphans, widows or break rules near the text, can avoid it.'
-    : '')
+  const { problems: lostText, owners } = matchText(expected, printed)
+  const hidden = findHiddenText(owners)
+  const notes = []
+  if (hidden.some((problem) => / is cut off | outside the part /.test(problem))) {
+    notes.push('Chromium cuts content that it cannot split where pages break, such as an inline-block, inline-flex or ' +
+      'contain: size element taller than a page, and can move content with a negative margin or offset onto the page ' +
+      'before a forced break. Let the content split, or remove the offset.')
+  }
+  if (lostText.some((problem) => / is missing| printed /.test(problem))) {
+    notes.push('Chromium can lose or repeat text where pages break, without an error. Different page margins, or ' +
+      'removing orphans, widows or break rules near the text, can avoid it.')
+  }
+  refuseAll('Some text in the finished PDF is missing, repeated, cut off, printed over other text or cannot be checked',
+    [...hidden, ...lostText], notes.join('\n'))
   return { pdf, browser: { product, revision }, hashes }
 }
 

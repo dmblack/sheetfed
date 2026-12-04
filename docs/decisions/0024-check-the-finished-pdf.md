@@ -37,7 +37,7 @@ This is **not a guarantee**. The check:
 - does not check text that CSS adds, such as list numbers, `::before` and `::after`, or page headers and footers, and that text can hide the loss of identical short text, such as a single number
 - does not check form values, text in images, canvases or frames, or text added by finishers
 - can take a line printed twice for a shadow or stroke, in text that has them
-- does not yet check that printed text can be seen. Text that is cut off, covered or overlapping after the split into pages is a planned second step.
+- does not check that printed text can be seen. [Decision 0025](0025-check-that-printed-text-can-be-seen.md) checks for text that is cut off or printed over other text.
 - depends on Chromium's tagged PDF to join text across pages. If the tags are wrong, it refuses the job rather than allowing it.
 
 It can also refuse a document that printed correctly, for example in a script whose glyphs Chromium maps in a way the reader does not expect.
