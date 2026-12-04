@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fixSpaces } from '../src/docbook.js'
-import { addTurnedPageMasters, findBrokenReferences, readExpectedText, readLaidOutPages, readXml } from '../src/fo.js'
+import { addTurnedPageMasters, findBrokenReferences, readExpectedText, readLaidOutPages, readXml, removeLostDestinations } from '../src/fo.js'
 
 const FO = 'xmlns:fo="http://www.w3.org/1999/XSL/Format"'
 
@@ -81,4 +81,14 @@ test('page numbers and links to an id that the XSL-FO does not have are found', 
     <fo:page-number-citation ref-id="here"/><fo:page-number-citation-last ref-id="gone"/>
     <fo:basic-link internal-destination="lost">x</fo:basic-link><fo:basic-link internal-destination="lost">y</fo:basic-link></fo:block></fo:root>`
   assert.deepEqual(findBrokenReferences(fo), ['<fo:page-number-citation-last> ref-id="gone"', '<fo:basic-link> internal-destination="lost"'])
+})
+
+test('named destinations for ids that no element has are removed, however the namespace is declared', () => {
+  const fox = 'xmlns:fox="http://xmlgraphics.apache.org/fop/extensions"'
+  const fo = `<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format" ${fox}><fo:block id="kept">
+    <fox:destination internal-destination="kept"/><fox:destination internal-destination="lost"/>
+    <fox:destination ${fox} internal-destination="lost"/><fox:destination ${fox} internal-destination="kept"/></fo:block></fo:root>`
+  assert.equal(removeLostDestinations(fo), `<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format" ${fox}><fo:block id="kept">
+    <fox:destination internal-destination="kept"/>
+    <fox:destination ${fox} internal-destination="kept"/></fo:block></fo:root>`)
 })

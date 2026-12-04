@@ -157,6 +157,19 @@ test('only parts that start new pages can be turned', async () => {
   assert.throws(() => validate({ document: 'document.html', page: { parts: {} }, target: { type: 'pdf' } }), /page\.parts can only be used with a DocBook document/)
 })
 
+test('ids on elements that the DocBook XSL stylesheets or FOP give no place to are published', async () => {
+  // The DocBook XSL stylesheets make a named destination for every id, but put some ids on no element, and FOP makes
+  // no destination for a table row's id.
+  const pdf = await run(job(article(`<section xml:id="s"><title xml:id="t">Section</title>
+    <para>A <link xml:id="l" linkend="s">link</link>.<footnote><para xml:id="f">Note.</para></footnote></para>
+    <variablelist><varlistentry><term>Term</term><listitem xml:id="v"><para>Definition.</para></listitem></varlistentry></variablelist>
+    <informaltable><tgroup xml:id="g" cols="1"><thead xml:id="h"><row xml:id="r1"><entry>Head</entry></row></thead>
+      <tbody xml:id="b"><row xml:id="r2"><entry>Cell</entry></row></tbody></tgroup></informaltable>
+    <formalpara><title>Formal</title><para xml:id="p">Para.</para></formalpara>
+    <simplelist><member xml:id="m">Member</member></simplelist></section>`)))
+  assert.match(pages(pdf)[0], /Definition\.[^]*Cell[^]*Member/)
+})
+
 test('the ids that Sheetfed adds are not ones that the document has', async () => {
   // The article gets an id for its marking, and an empty block at the end gets one for the page count.
   const pdf = await run(job(article('<para xml:id="sheetfed-part-1">One.</para><para xml:id="sheetfed-end">Two.</para>')))

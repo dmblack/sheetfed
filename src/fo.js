@@ -195,6 +195,8 @@ export function findBrokenReferences(fo) {
  * nothing is printed differently. Page numbers and links inside the document are kept, and checked.
  */
 export function removeLostDestinations(fo) {
-  const ids = new Set([...fo.matchAll(/<fo:[^>]*?\sid="([^"]*)"/g)].map(([, id]) => id))
-  return fo.replace(/<fox:destination internal-destination="([^"]*)"\s*\/>/g, (tag, id) => (ids.has(id) ? tag : ''))
+  // FOP 2.10 makes no destination for the id of a table row or of a table's header, footer or body.
+  const ids = new Set([...fo.matchAll(/<fo:(?!table-(?:row|header|footer|body)[\s>/])[^>]*?\sid="([^"]*)"/g)].map(([, id]) => id))
+  // Saxon can declare the namespace on the element itself, before internal-destination.
+  return fo.replace(/<fox:destination\b[^>]*?\sinternal-destination="([^"]*)"[^>]*\/>/g, (tag, id) => (ids.has(id) ? tag : ''))
 }
