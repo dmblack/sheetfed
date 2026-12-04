@@ -327,8 +327,8 @@ function measure({ name: pageName, width: pageWidth, height: pageHeight, marked 
     }
     if (Number(style.zIndex) < 0 && style.position !== 'static') area.behind = true
     if (style.clipPath !== 'none' || style.maskImage !== 'none') area.shaped = element
-    // Chromium prints filtered content as an image, so its text cannot be read from the PDF.
-    if (style.filter !== 'none' || style.backdropFilter !== 'none') area.filtered = element
+    // Chromium prints filtered or reflected content as an image, so its text cannot be read from the PDF.
+    if (style.filter !== 'none' || style.backdropFilter !== 'none' || style.webkitBoxReflect !== 'none') area.filtered = element
     areas.set(element, area)
     return area
   }
@@ -522,6 +522,15 @@ function measure({ name: pageName, width: pageWidth, height: pageHeight, marked 
     if (usedPage(owner) !== pageName) return
     // The text that should be printed, to compare with the finished PDF. Text without a box is not printed.
     const flags = repeats(owner) ? ['repeats'] : []
+    // Chromium draws shadows and strokes as more copies of the text, and emphasis marks as more text.
+    const { textShadow, webkitTextStrokeWidth, textEmphasisStyle } = getComputedStyle(owner)
+    const shadows = textShadow === 'none' ? 0 : textShadow.split(/,(?![^(]*\))/).length
+    const copies = shadows + (parseFloat(webkitTextStrokeWidth) > 0 ? 1 : 0)
+    if (copies || textEmphasisStyle !== 'none') {
+      flags.push('effects', `copies:${copies}`)
+      const marks = /^"(.*)"$/.exec(textEmphasisStyle)?.[1]
+      if (marks) flags.push(`marks:${marks}`)
+    }
     const expect = (...more) => expected.push([owner.localName, text.data, [...flags, ...more]])
     const printed = document.createRange()
     printed.selectNodeContents(text)

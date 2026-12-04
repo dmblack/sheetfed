@@ -177,7 +177,7 @@ Some text in the finished PDF is missing, repeated or cannot be checked:
 Chromium can lose or repeat text where pages break, without an error. Different page margins, or removing orphans, widows or break rules near the text, can avoid it.
 ```
 
-Spaces, dashes and case are not compared. Text added by CSS, form values and text in images are not checked. Text with a CSS `filter` is refused, because Chromium prints it as an image. `data-sheetfed-allow-hidden` also lets text be missing from the PDF.
+Spaces, dashes and case are not compared. Text added by CSS, form values and text in images are not checked. Text with a CSS `filter` or `-webkit-box-reflect` is refused, because Chromium prints it as an image. Shadows, strokes and emphasis marks are allowed on text that has them. `data-sheetfed-allow-hidden` also lets text be missing from the PDF.
 
 These are guard rails, **not a guarantee**. See [decision 0019](docs/decisions/0019-content-check.md) and [decision 0024](docs/decisions/0024-check-the-finished-pdf.md) for their limits.
 

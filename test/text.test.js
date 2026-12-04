@@ -10,7 +10,8 @@ import { chromium } from '../src/chromium.js'
 import { publish } from '../src/publish.js'
 import { findMissingText } from '../src/text.js'
 
-const drawn = (text, mcid = null, extra = {}) => ({ text, mcid, stream: null, clipped: true, unknown: false, ...extra })
+let blocks = 0
+const drawn = (text, mcid = null, extra = {}) => ({ text, mcid, stream: null, clipped: true, unknown: false, block: (blocks += 1), ...extra })
 const printed = (pages, structure = []) => ({
   pages: pages.map(() => ({ width: 595, height: 842 })), readText: (page) => pages[page], readStructure: () => structure
 })
@@ -56,9 +57,23 @@ test('text with parts printed twice is refused', () => {
 })
 
 test('text that Chromium printed as an image is refused with the reason', () => {
-  assert.match(find([['Filtered', 'image']], [[]], []).join(), /"Filtered" is printed as an image, because it uses CSS filter/)
+  assert.match(find([['Filtered', 'image']], [[]], []).join(), /"Filtered" is printed as an image, because it uses a CSS filter or reflection/)
   assert.deepEqual(find([['Filtered', 'image']], [[drawn('Filtered', 0)]], [piece([0, 0])]), [])
   assert.deepEqual(find([['Filtered', 'image', 'optional']], [[]], []), [])
+})
+
+test('shadows, strokes and emphasis marks are allowed only for text that has them', () => {
+  const shadowed = [[drawn('Shadow', 0), drawn('Shadow', 0), drawn('Next line', 0), drawn('Next line', 0)]]
+  assert.deepEqual(find([['Shadow Next line', 'effects', 'copies:1']], shadowed, [piece([0, 0])]), [])
+  assert.equal(find([['Shadow Next line']], shadowed, [piece([0, 0])]).length, 1)
+  // Lines that are the same keep one text object for each copy.
+  const same = [[drawn('ha ha', 0), drawn('ha ha', 0), drawn('ha ha', 0), drawn('ha ha', 0)]]
+  assert.deepEqual(find([['ha ha ha ha', 'effects', 'copies:1']], same, [piece([0, 0])]), [])
+  assert.equal(find([['ha ha ha ha', 'effects', 'copies:3']], same, [piece([0, 0])]).length, 1)
+  const marked = [[drawn('Emphasis', 0), drawn('●●●●●●●●', 0)], [drawn('Custom', 0), drawn('xxxxxx', 0)]]
+  const structure = [piece([0, 0]), piece([1, 0])]
+  assert.deepEqual(find([['Emphasis', 'effects', 'copies:0'], ['Custom', 'effects', 'copies:0', 'marks:x']], marked, structure), [])
+  assert.equal(find([['Emphasis'], ['Custom']], marked, structure).length, 2)
 })
 
 test('text that may be hidden can be missing', () => {
@@ -244,6 +259,13 @@ const difficult = {
   tables: `<table><caption>Caption</caption><thead><tr><th>Head A<th>Head B</thead><tbody>${Array.from({ length: 80 }, (_, row) =>
     `<tr><td>Cell ${row} a<td>Cell ${row} b ${row % 7 === 0 ? words(30) : ''}`).join('')}</tbody><tfoot><tr><td>Foot A<td>Foot B</tfoot></table>`
     + `<table><tr><td>${words(900)}<td>${words(900, 900)}</table>`,
+  effects: '<p style="text-shadow:1px 1px 0 #888">Shadow without blur</p><p style="text-shadow:0 0 4px #888, 1px 1px red">Two shadows</p>'
+    + `<p style="width:60px;text-shadow:1px 1px #888">ha ha ha ha ha ha ha ha</p><p style="text-shadow:1px 1px #888">${words(900)}</p>`
+    + '<p style="-webkit-text-stroke:1px red">Stroked text</p><p style="-webkit-text-stroke:1px black;-webkit-text-fill-color:transparent">Outline</p>'
+    + '<p style="text-emphasis:filled circle">Emphasis marks</p><p style="text-emphasis:\'x\'">Custom marks</p>'
+    + '<p style="text-decoration:underline line-through overline">Decorated</p><p style="background:linear-gradient(red,blue);'
+    + '-webkit-background-clip:text;color:transparent">Gradient text</p><svg width="300" height="80"><text id="used" x="5" y="20">Used text</text>'
+    + '<use href="#used" y="40"/></svg>',
   breaks: `<style>h2{break-before:page} p{orphans:3;widows:3}</style>${Array.from({ length: 4 }, (_, index) =>
     `<h2>Section ${index}</h2><p>${words(200)}</p>`).join('')}`
 }
@@ -253,9 +275,11 @@ test('text that is laid out or drawn in difficult ways is published', async () =
   assert.ok(pdf.length > 1000)
 })
 
-test('text printed as an image because of a filter is refused, unless it may be hidden', async () => {
+test('text printed as an image because of a filter or reflection is refused, unless it may be hidden', async () => {
   const filtered = '<p>Plain</p><div style="filter:blur(0.1px)">Filtered</div>'
-  await assert.rejects(run(job(filtered), (content) => content), /<div> "Filtered" is printed as an image, because it uses CSS filter/)
+  await assert.rejects(run(job(filtered), (content) => content), /<div> "Filtered" is printed as an image, because it uses a CSS filter or reflection/)
+  const reflected = '<p>Plain</p><p style="-webkit-box-reflect:below 0">Reflected</p>'
+  await assert.rejects(run(job(reflected), (content) => content), /<p> "Reflected" is printed as an image/)
   const allowed = '<p>Plain</p><div style="filter:blur(0.1px)" data-sheetfed-allow-hidden>Filtered</div>'
   assert.ok((await run(job(allowed), (content) => content)).length > 1000)
 })

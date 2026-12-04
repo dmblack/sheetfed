@@ -20,20 +20,48 @@ export function findMissingText(expected, { pages, readText, readStructure }) {
   // Chromium links each piece of text in the document to its marked content on each page. Without the links,
   // which a PDF from another source may not have, all the text is checked in runs.
   const id = (page, mcid, stream) => `${page} ${stream} ${mcid}`
+  // Each piece of marked content, as the text objects (BT to ET) it is drawn in.
   const marked = new Map()
   drawn.forEach((items, page) => {
-    for (const { text, mcid, stream } of items) {
-      if (mcid !== null) marked.set(id(page, mcid, stream), (marked.get(id(page, mcid, stream)) ?? '') + text)
+    for (const { text, mcid, stream, block } of items) {
+      if (mcid === null) continue
+      const blocks = marked.get(id(page, mcid, stream)) ?? []
+      if (blocks.at(-1)?.block === block) blocks.at(-1).text += text
+      else blocks.push({ block, text })
+      marked.set(id(page, mcid, stream), blocks)
     }
   })
-  const found = [] // { text, page, tagged, used }
+  const marks = new Set(EMPHASIS)
+  for (const [, , flags] of expected) {
+    for (const flag of flags) if (flag.startsWith('marks:')) for (const character of normalize(flag.slice(6))) marks.add(character)
+  }
+  const found = [] // { text, plain, page, tagged, used }
   const linked = new Set()
   for (const { type, parts } of readStructure() ?? []) {
     for (const part of parts) linked.add(id(...part))
     // List numbers and bullets are added by CSS, so the document does not have them.
     if (type === 'Lbl') continue
-    const text = normalize(parts.map((part) => marked.get(id(...part)) ?? '').join(''))
-    if (text) found.push({ text, page: parts[0][0], tagged: true, used: false })
+    const blocks = parts.flatMap((part) => marked.get(id(...part)) ?? []).map(({ text }) => normalize(text)).filter(Boolean)
+    if (blocks.length) found.push({ text: blocks.join(''), blocks, plain: new Map(), page: parts[0][0], tagged: true, used: false })
+  }
+  // Chromium draws each shadow or stroke as a copy of the text object next to it, and emphasis marks as text
+  // objects of their own. For text that has them, plain(item, copies) leaves them out. Text whose lines are the
+  // same has runs of identical text objects, so each run keeps one object for each copies + 1.
+  function plain(item, copies) {
+    if (!item.blocks) return item.text
+    if (!item.plain.has(copies)) {
+      const kept = []
+      for (let at = 0; at < item.blocks.length;) {
+        let end = at + 1
+        while (item.blocks[end] === item.blocks[at]) end += 1
+        if (![...item.blocks[at]].every((character) => marks.has(character))) {
+          kept.push(...item.blocks.slice(at, at + Math.ceil((end - at) / (copies + 1))))
+        }
+        at = end
+      }
+      item.plain.set(copies, kept.join(''))
+    }
+    return item.plain.get(copies)
   }
   // Text without a link, such as text added by CSS or hidden from screen readers, is kept in runs. Text outside
   // every clip is in the page margins, where the document's own text cannot be.
@@ -57,25 +85,41 @@ export function findMissingText(expected, { pages, readText, readStructure }) {
     optional: flags.includes('optional'),
     image: flags.includes('image'),
     repeats: flags.includes('repeats'),
+    effects: flags.includes('effects'),
+    copies: Number(flags.find((flag) => flag.startsWith('copies:'))?.slice(7) ?? 0),
     page: null
   })).filter(({ text }) => text)
 
-  // Most pieces match exactly.
-  const byKey = new Map()
-  found.forEach((item, index) => {
-    const key = sortKey(item.text)
-    if (!byKey.has(key)) byKey.set(key, [])
-    byKey.get(key).push(index)
-  })
-  const next = new Map()
+  // Most pieces match exactly. Text with shadows, strokes or emphasis marks matches without them.
+  const byKey = index((item) => item.text)
+  const byPlain = new Map()
+  for (const { effects, copies } of wanted) {
+    if (effects && !byPlain.has(copies)) byPlain.set(copies, index((item) => (plain(item, copies) === item.text ? null : plain(item, copies))))
+  }
+  function index(read) {
+    const map = new Map()
+    found.forEach((item, at) => {
+      const text = read(item)
+      if (text === null) return
+      const key = sortKey(text)
+      if (!map.has(key)) map.set(key, { list: [], next: 0 })
+      map.get(key).list.push(at)
+    })
+    return map
+  }
+  function take(map, key) {
+    const entry = map.get(key)
+    while (entry && entry.next < entry.list.length) {
+      const item = found[entry.list[entry.next++]]
+      if (!item.used) return item
+    }
+    return null
+  }
   const remaining = []
   for (const piece of wanted) {
     const key = sortKey(piece.text)
-    const matches = byKey.get(key) ?? []
-    const at = next.get(key) ?? 0
-    if (at < matches.length) {
-      next.set(key, at + 1)
-      const item = found[matches[at]]
+    const item = (piece.effects ? take(byPlain.get(piece.copies), key) : null) ?? take(byKey, key)
+    if (item) {
       item.text = ''
       item.used = true
       piece.page = item.page
@@ -86,6 +130,14 @@ export function findMissingText(expected, { pages, readText, readStructure }) {
   const problems = []
   for (const piece of remaining) {
     const { text } = piece
+    const withEffects = piece.effects && found.find((item) => !item.used && plain(item, piece.copies) !== item.text
+      && plain(item, piece.copies).includes(text))
+    if (withEffects) {
+      withEffects.text = plain(withEffects, piece.copies).replace(text, '\0')
+      withEffects.used = true
+      piece.page = withEffects.page
+      continue
+    }
     const repeated = found.find((item) => item.text.length > text.length && item.text.length % text.length === 0
       && item.text === text.repeat(item.text.length / text.length))
     if (repeated) {
@@ -103,7 +155,7 @@ export function findMissingText(expected, { pages, readText, readStructure }) {
     } else if (piece.optional) {
       continue
     } else if (piece.image) {
-      problems.push(`${piece.where} is printed as an image, because it uses CSS filter, so it cannot be checked. Remove the filter, or add data-sheetfed-allow-hidden to it`)
+      problems.push(`${piece.where} is printed as an image, because it uses a CSS filter or reflection, so it cannot be checked. Remove the filter or reflection, or add data-sheetfed-allow-hidden to it`)
     } else {
       // Text with parts printed twice still has all its characters in order, and is at most twice as long.
       const mixed = found.find((item) => item.tagged && !item.used && item.text.length > text.length
@@ -132,6 +184,9 @@ function normalize(text) {
 }
 
 const sortKey = (text) => [...text].sort().join('')
+
+// The marks that text-emphasis-style draws, after normalize.
+const EMPHASIS = normalize('•◦●○◉◎▲△﹅﹆')
 
 // Whether every character of text is in other, in the same order.
 function isInside(text, other) {

@@ -15,7 +15,8 @@ const TOKEN = /<<(?:[^<>()]|<[0-9A-Fa-f\s]*>|\((?:\\[^]|[^\\()])*\))*>>|<([0-9A-
  * readItems     Returns the text and images on a page: [{ kind, bottom, top, missing }]. Positions are in
  *               points from the bottom of the page. missing is true for text without a usable character.
  * readText      Returns the text drawn on a page, in the order it is drawn: [{ text, mcid, stream, clipped,
- *               unknown }]. mcid links it to the structure, or is null. stream is the form it is in, if that form
+ *               unknown, block }]. block numbers each text object (BT to ET) on the page, such as one line of a
+ *               piece of text or a shadow of it. mcid links it to the structure, or is null. stream is the form it is in, if that form
  *               has its own links, or null. clipped is true for text drawn inside a clip, such as the page's
  *               content area. unknown is true if a character cannot be identified.
  * readStructure Returns each piece of text in the structure, in reading order: [{ type, parts }], or null if
@@ -155,6 +156,7 @@ export function readPdf(pdf) {
   }
   function readPageItems(page) {
     const items = []
+    let block = 0
     const add = (kind, matrix, left, bottom, right, top, extra) => {
       const corners = [[left, bottom], [left, top], [right, bottom], [right, top]]
       const y = corners.map(([across, up]) => across * matrix[1] + up * matrix[3] + matrix[5])
@@ -195,7 +197,10 @@ export function readPdf(pdf) {
         else if (token === 'Q') [current, clipped] = saved.pop() ?? fail('its content is not balanced')
         else if (token === 'W' || token === 'W*') clipped = true
         else if (token === 'cm') current = multiply(numbers(), current)
-        else if (token === 'BT') line = IDENTITY
+        else if (token === 'BT') {
+          line = IDENTITY
+          block += 1
+        }
         else if (token === 'Tm') line = numbers()
         else if (token === 'Td') line = multiply([1, 0, 0, 1, ...values.slice(-2).map(Number)], line)
         else if (token === 'Tf') {
@@ -210,7 +215,7 @@ export function readPdf(pdf) {
           const mark = marks.findLast((item) => item?.mcid !== undefined)
           const actual = marks.findLast((item) => item?.actual !== undefined) ?? null
           // The exact width only matters for rotated text.
-          add('text', multiply(line, current), 0, -0.25 * size, glyphs.length * size * 0.6, 0.85 * size, { missing, font, glyphs, mcid: mark?.mcid ?? null, stream: mark?.stream ?? null, clipped, actual })
+          add('text', multiply(line, current), 0, -0.25 * size, glyphs.length * size * 0.6, 0.85 * size, { missing, font, glyphs, mcid: mark?.mcid ?? null, stream: mark?.stream ?? null, clipped, actual, block })
         } else if (['TD', 'T*', "'", '"', 'BI'].includes(token)) fail(`it uses the ${token} command`)
         else if (token === 'Do') {
           const number = images.get(values.at(-1)?.slice(1)) ?? fail('an image is missing')
@@ -286,17 +291,17 @@ export function readPdf(pdf) {
   }
   function readText(page) {
     const shown = new Set()
-    return readItems(page).filter(({ kind }) => kind === 'text').map(({ font, glyphs, mcid, stream, clipped, actual }) => {
+    return readItems(page).filter(({ kind }) => kind === 'text').map(({ font, glyphs, mcid, stream, clipped, actual, block }) => {
       // ActualText replaces all the glyphs inside it, so it is used once.
       if (actual) {
         const text = shown.has(actual) ? '' : actual.actual
         shown.add(actual)
-        return { text, mcid, stream, clipped, unknown: false }
+        return { text, mcid, stream, clipped, unknown: false, block }
       }
       const map = readUnicode(font)
       // Chromium maps a glyph to U+0000 when it does not know its characters.
       const characters = glyphs.map((glyph) => map.get(parseInt(glyph, 16))).map((character) => (character === '\0' ? undefined : character))
-      return { text: characters.map((character) => character ?? '\ufffd').join(''), mcid, stream, clipped, unknown: characters.includes(undefined) }
+      return { text: characters.map((character) => character ?? '\ufffd').join(''), mcid, stream, clipped, unknown: characters.includes(undefined), block }
     })
   }
 
