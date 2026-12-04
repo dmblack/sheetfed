@@ -74,7 +74,7 @@ async function publishJob(input, { fop, browser, root, files, markings = createM
   let pdf
   if (docbook) {
     const published = await untilStopped(signal, () => publishDocBook(job, { tools: fop, read, marks, signal }), 0)
-    pdf = job.target.date ? setFopDates(published.pdf, job.target.date) : published.pdf
+    pdf = setFopFileId(job.target.date ? setFopDates(published.pdf, job.target.date) : published.pdf)
     const tools = `${published.tools.fop}; ${published.tools.saxon}; DocBook XSL ${published.tools.docbookXsl}; Java ${published.tools.java}`
     pdf = addMetadata(pdf, {
       producer: `Sheetfed ${VERSION}; ${published.tools.fop}`,
@@ -462,12 +462,23 @@ function setFopDates(pdf, date) {
       count += 1
       return `${key}${digits}${zone === 'Z' ? 'Z' : "+00'00'"})`
     })
-    .replace(/(<xmp:(?:Create|Metadata|Modify)Date>)\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d([+-]\d\d:\d\d|Z)</g, (_, key, zone) => {
+    .replace(/(<xmp:(?:Create|Metadata|Modify)Date>|<dc:date>)\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d([+-]\d\d:\d\d|Z)</g, (_, key, zone) => {
       count += 1
       return `${key}${iso}${zone === 'Z' ? 'Z' : '+00:00'}<`
     })
-  if (count !== 3) throw new Error(`Expected 3 PDF dates from FOP but found ${count}.`)
+  if (count !== 4) throw new Error(`Expected 4 PDF dates from FOP but found ${count}.`)
   return Buffer.from(changed, 'latin1')
+}
+
+// FOP writes a random file identifier. Sheetfed replaces it with one made from the rest of the file, at the same
+// length, so that the same job with a date gives the same bytes.
+function setFopFileId(pdf) {
+  const pattern = /(\/ID \[<)[0-9A-F]{32}(> <)[0-9A-F]{32}(>\])/g
+  const text = pdf.toString('latin1')
+  const found = text.match(pattern)?.length ?? 0
+  if (found !== 1) throw new Error(`Expected 1 file identifier from FOP but found ${found}.`)
+  const id = createHash('sha256').update(text.replace(pattern, '$1$2$3'), 'latin1').digest('hex').slice(0, 32).toUpperCase()
+  return Buffer.from(text.replace(pattern, `$1${id}$2${id}$3`), 'latin1')
 }
 
 // Chromium writes the current time. The replacement is the same length, so PDF offsets stay valid.

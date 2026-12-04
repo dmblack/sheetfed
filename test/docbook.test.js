@@ -53,6 +53,20 @@ test('a DocBook article is published with its markings, page numbers and footnot
   assert.match(pdf.toString('latin1'), /\/Sheetfed \(\{"sheetfed":"[^"]+","tools":"Apache FOP [^"]+; Saxon[^"]+; DocBook XSL [^"]+; Java [^"]+","document":"document\.xml sha256:[0-9a-f]{64}"/)
 })
 
+// It publishes twice, so it can take longer than other tests when every test runs at once.
+test('the same DocBook job with a date gives identical bytes', { timeout: 90_000 }, async () => {
+  const input = job(article('<section><title>One</title><para>Same.<footnote><para>Note.</para></footnote></para></section>'), {
+    markings: { classification: 'OFFICIAL' }, target: { type: 'pdf', date: '2020-01-02T03:04:05Z' }
+  })
+  const first = await run(input)
+  assert.ok(first.equals(await run(input)))
+  // FOP's dates, in the document information and its XMP metadata, are all the job's date.
+  const text = first.toString('latin1')
+  assert.match(text, /<dc:date>2020-01-02T03:04:05Z<\/dc:date>/)
+  assert.doesNotMatch(text, /<(?:dc:date|xmp:\w+Date)>(?!2020-01-02T03:04:05Z)/)
+  assert.doesNotMatch(text, /\/CreationDate \(D:(?!20200102030405Z)/)
+})
+
 test('each part of a book can have its own marking, and its pages show it', async () => {
   const pdf = await run(job(book(`<chapter><title>Usual</title><para>${words(20)}</para></chapter>
     <chapter security="annex"><title>Annex</title><para>${words(20, 20)}</para><section security="annex"><title>Same</title><para>Inside.</para></section></chapter>
@@ -88,6 +102,41 @@ test('a style cannot change the page, the markings or the page numbers', async (
   const text = lines(pages(pdf)[0])
   assert.equal(text[0], 'OFFICIAL')
   assert.match(text.at(-1), /^OFFICIAL\s+1 ?\/ ?1$/)
+})
+
+test('pages of another size than the job asks for are refused', async () => {
+  const regions = (kind) => `<fo:simple-page-master master-name="small-${kind}" page-width="100mm" page-height="150mm">
+    <fo:region-body margin="21mm"/><fo:region-before region-name="xsl-region-before-${kind}" extent="21mm"/>
+    <fo:region-after region-name="xsl-region-after-${kind}" extent="21mm"/></fo:simple-page-master>`
+  const input = job(article('<para>Text.</para>'), {
+    styles: [style('small.xsl', `<xsl:template name="user.pagemasters">${['first', 'odd', 'even', 'blank'].map(regions).join('')}
+      <fo:page-sequence-master master-name="small"><fo:repeatable-page-master-alternatives>
+        <fo:conditional-page-master-reference master-reference="small-blank" blank-or-not-blank="blank"/>
+        <fo:conditional-page-master-reference master-reference="small-first" page-position="first"/>
+        <fo:conditional-page-master-reference master-reference="small-odd" odd-or-even="odd"/>
+        <fo:conditional-page-master-reference master-reference="small-even" odd-or-even="even"/>
+      </fo:repeatable-page-master-alternatives></fo:page-sequence-master></xsl:template>
+      <xsl:template name="select.user.pagemaster">small</xsl:template>`)]
+  })
+  await assert.rejects(run(input), (error) => error instanceof JobError
+    && /Every page must be 210\.0 × 297\.0 mm, the size that the job asks for:\n  page 1 is 100\.0 × 150\.0 mm/.test(error.message))
+})
+
+test('the ids that Sheetfed adds are not ones that the document has', async () => {
+  // The article gets an id for its marking, and an empty block at the end gets one for the page count.
+  const pdf = await run(job(article('<para xml:id="sheetfed-part-1">One.</para><para xml:id="sheetfed-end">Two.</para>')))
+  assert.match(lines(pages(pdf)[0]).at(-1), /^1 ?\/ ?1$/)
+})
+
+test('a page number or link to an id that is not in the document is refused', async () => {
+  const input = job(article('<para>Text.</para>'), { styles: [style('cite.xsl', '<xsl:template match="d:para"><fo:block>See page <fo:page-number-citation ref-id="nowhere"/>.</fo:block></xsl:template>')] })
+  await assert.rejects(run(input), (error) => error instanceof JobError
+    && /refer to an id that is not in the document:\n  <fo:page-number-citation> ref-id="nowhere"/.test(error.message))
+})
+
+test('a validator that fails without saying why does not pass the document', async () => {
+  const silent = fop({ ...JSON.parse(readFileSync(process.env.FOP_TOOLS, 'utf8')), jing: 'false' })
+  await assert.rejects(run(job(article('<para>Text.</para>')), { fop: silent }), /false failed with exit code 1 and gave no reason/)
 })
 
 test('text that a style prints in a margin is refused', async () => {

@@ -147,3 +147,21 @@ export function readLaidOutPages(intermediate) {
   })
   return pages
 }
+
+/**
+ * Returns the page numbers and links in the XSL-FO that refer to an id that it does not have. FOP prints nothing for
+ * such a page number, and makes a link that goes nowhere, without a warning.
+ */
+export function findBrokenReferences(fo) {
+  const ids = new Set()
+  const references = []
+  readXml(fo, {
+    open(name, attributes) {
+      if (attributes.id !== undefined) ids.add(attributes.id)
+      for (const key of ['ref-id', 'internal-destination']) {
+        if (attributes[key] !== undefined) references.push({ id: attributes[key], where: `<${name}> ${key}="${attributes[key]}"` })
+      }
+    }
+  })
+  return [...new Set(references.filter(({ id }) => !ids.has(id)).map(({ where }) => where))]
+}

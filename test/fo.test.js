@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fixSpaces } from '../src/docbook.js'
-import { readExpectedText, readLaidOutPages, readXml } from '../src/fo.js'
+import { findBrokenReferences, readExpectedText, readLaidOutPages, readXml } from '../src/fo.js'
 
 const FO = 'xmlns:fo="http://www.w3.org/1999/XSL/Format"'
 
@@ -60,4 +60,11 @@ test('spaces that can shrink or grow are fixed at their optimum', () => {
     fixSpaces('<fo:block space-before.optimum="1em" space-before.minimum="0.8em" space-before.maximum="1.2em" space-after.optimum="2pt" space-after.minimum="0pt">'),
     '<fo:block space-before.optimum="1em" space-before.minimum="1em" space-before.maximum="1em" space-after.optimum="2pt" space-after.minimum="2pt">')
   assert.equal(fixSpaces('<fo:block space-before="3pt">text</fo:block>'), '<fo:block space-before="3pt">text</fo:block>')
+})
+
+test('page numbers and links to an id that the XSL-FO does not have are found', () => {
+  const fo = `<fo:root xmlns:fo="http://www.w3.org/1999/XSL/Format"><fo:block id="here">
+    <fo:page-number-citation ref-id="here"/><fo:page-number-citation-last ref-id="gone"/>
+    <fo:basic-link internal-destination="lost">x</fo:basic-link><fo:basic-link internal-destination="lost">y</fo:basic-link></fo:block></fo:root>`
+  assert.deepEqual(findBrokenReferences(fo), ['<fo:page-number-citation-last> ref-id="gone"', '<fo:basic-link> internal-destination="lost"'])
 })

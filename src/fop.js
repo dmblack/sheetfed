@@ -22,17 +22,20 @@ export function fop({ java = 'java', saxon, jing, fop: command, docbookXsl, docb
   return {
     stylesheet: join(docbookXsl, 'fo', 'docbook.xsl'),
     async versions(signal) {
-      const saxonVersion = (await run(java, ['-cp', saxon, 'net.sf.saxon.Transform', '-t', '-?'], signal, { check: false })).match(/Saxon\S* \S+/)?.[0]
+      const saxonVersion = (await run(java, ['-cp', saxon, 'net.sf.saxon.Transform', '-t', '-?'], signal, { check: false })).output.match(/Saxon\S* \S+/)?.[0]
       const fopVersion = (await run(command, ['-version'], signal)).match(/FOP Version \S+/)?.[0]
       const docbookVersion = (await readFile(join(docbookXsl, 'VERSION.xsl'), 'utf8')).match(/<fm:Version>([^<]+)</)?.[1]
       const javaVersion = (await run(java, ['-version'], signal)).match(/version "([^"]+)"/)?.[1]
       if (!saxonVersion || !fopVersion || !docbookVersion || !javaVersion) throw new Error('Cannot find the version of Saxon, FOP, DocBook XSL or Java.')
       return { fop: fopVersion.replace('FOP Version', 'Apache FOP'), saxon: saxonVersion, docbookXsl: docbookVersion, java: javaVersion }
     },
-    // Returns the problems that Jing finds, or none.
+    // Returns the problems that Jing finds, or none. Jing exits with 1 when it finds problems, so a failure that
+    // gives no problems is an error, not a valid document.
     async validate(file, signal) {
-      const output = await run(jing, [docbookRng, file], signal, { check: false })
-      return output.split('\n').filter((line) => line.trim())
+      const { output, code } = await run(jing, [docbookRng, file], signal, { check: false })
+      const problems = output.split('\n').filter((line) => line.trim())
+      if (code !== 0 && !problems.length) throw new Error(`${jing} failed with exit code ${code} and gave no reason.`)
+      return problems
     },
     transform: (stylesheet, input, output, signal) => run(java, ['-cp', saxon, 'net.sf.saxon.Transform', `-s:${input}`, `-xsl:${stylesheet}`, `-o:${output}`], signal),
     layout: (input, config, output, signal) => run(command, ['-c', config, '-fo', input, '-if', 'application/pdf', output], signal),
@@ -41,10 +44,12 @@ export function fop({ java = 'java', saxon, jing, fop: command, docbookXsl, docb
 }
 
 // Runs a command and returns what it wrote, standard output then standard error. It stops the command if signal
-// is aborted. With check, a command that fails throws an error with its output.
+// is aborted. With check, a command that fails throws an error with its output. Without check, it returns
+// { output, code }.
 function run(command, args, signal, { check = true } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], signal, env: { ...process.env, LC_ALL: 'C.UTF-8' } })
+    // The same language and time zone everywhere, so that messages can be read and the same job gives the same bytes.
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], signal, env: { ...process.env, LC_ALL: 'C.UTF-8', TZ: 'UTC' } })
     const out = []
     const err = []
     child.stdout.on('data', (chunk) => out.push(chunk))
@@ -54,7 +59,7 @@ function run(command, args, signal, { check = true } = {}) {
       const output = Buffer.concat([...out, ...err]).toString('utf8')
       if (check && code !== 0) {
         reject(Object.assign(new Error(`${command} failed:\n${output.trim().split('\n').slice(-20).join('\n')}`), { output }))
-      } else resolve(output)
+      } else resolve(check ? output : { output, code })
     })
   })
 }

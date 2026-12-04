@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { BASE_XSL } from './docbook/base.js'
-import { readExpectedText, readLaidOutPages, readXml } from './fo.js'
+import { findBrokenReferences, readExpectedText, readLaidOutPages, readXml } from './fo.js'
 import { JobError, refuseAll } from './job.js'
 import { readPdf } from './pdf.js'
 import { matchText } from './text.js'
@@ -63,7 +63,7 @@ export async function publishDocBook(job, { tools, read, marks, signal }) {
       await writeFile(file(`style-${index}.xsl`), await load(path))
       styles.push(`style-${index}.xsl`)
     }
-    await writeFile(file('main.xsl'), mainStylesheet({ stylesheet: tools.stylesheet, styles, page, marks, numbers: job.page?.numbers === true }))
+    await writeFile(file('main.xsl'), mainStylesheet({ stylesheet: tools.stylesheet, styles, page, marks, endId: document.endId, numbers: job.page?.numbers === true }))
     const transformed = await refuseFailure('The DocBook stylesheets', stylesheetProblems,
       () => tools.transform(file('main.xsl'), file('document.xml'), file('document.fo'), signal))
     refuseAll('The DocBook stylesheets reported problems', stylesheetProblems(transformed))
@@ -72,7 +72,8 @@ export async function publishDocBook(job, { tools, read, marks, signal }) {
     let fo = fixSpaces(await readFile(file('document.fo'), 'utf8'))
     const end = fo.lastIndexOf('</fo:flow>')
     if (end < 0) throw new Error('The DocBook stylesheets made no pages.')
-    fo = `${fo.slice(0, end)}<fo:block id="sheetfed-end"/>${fo.slice(end)}`
+    fo = `${fo.slice(0, end)}<fo:block id="${document.endId}"/>${fo.slice(end)}`
+    refuseAll('Some page numbers or links refer to an id that is not in the document', findBrokenReferences(fo))
     await writeFile(file('document.fo'), fo)
 
     const fonts = []
@@ -128,7 +129,7 @@ function decodeUtf8(path, bytes) {
 /**
  * Checks the document's markings and what it refers to, and gives each part that can have its own marking an id, so
  * that its pages can be found. Returns { text, markingOf: Map from each id to the page name of its marking ('' for
- * the usual one) }.
+ * the usual one), endId: an id that the document does not use, for the end of the document }.
  */
 function prepareDocument(source, marks) {
   const problems = []
@@ -138,7 +139,16 @@ function prepareDocument(source, marks) {
   const stack = []
   let count = 0
   let root = true
+  // The ids that Sheetfed adds must not be ones that the document already has.
+  const ids = new Set()
+  const unused = (name) => {
+    let id = name()
+    while (ids.has(id)) id = name()
+    ids.add(id)
+    return id
+  }
   try {
+    readXml(source, { open(_, attributes) { if (attributes['xml:id'] !== undefined) ids.add(attributes['xml:id']) } })
     readXml(source, {
       open(name, attributes, at) {
         const namespaces = { ...(stack.at(-1)?.namespaces ?? {}) }
@@ -175,7 +185,7 @@ function prepareDocument(source, marks) {
         if (xmlId !== undefined) markingOf.set(xmlId, marking)
         else if (isComponent) {
           // xml:id is in the XML namespace, so it needs no declaration.
-          const id = `sheetfed-part-${++count}`
+          const id = unused(() => `sheetfed-part-${++count}`)
           insertions.push([at, ` xml:id="${id}"`])
           markingOf.set(id, marking)
         }
@@ -194,7 +204,8 @@ function prepareDocument(source, marks) {
   refuseAll('The document cannot be published', problems)
   let text = source
   for (const [at, attribute] of insertions.reverse()) text = text.slice(0, at) + attribute + text.slice(at)
-  return { text, markingOf }
+  let ends = 0
+  return { text, markingOf, endId: unused(() => `sheetfed-end${ends++ ? `-${ends}` : ''}`) }
 }
 
 const xmlIdOf = (attributes) => (attributes['xml:id'] ? ` xml:id="${attributes['xml:id']}"` : '')
@@ -251,7 +262,7 @@ function markingBlocks(boxes) {
 
 // The stylesheet Sheetfed gives Saxon. Its own templates and parameters take precedence over every imported one, so
 // the job's styles cannot change the page, markings or page numbers.
-function mainStylesheet({ stylesheet, styles, page, marks, numbers }) {
+function mainStylesheet({ stylesheet, styles, page, marks, endId, numbers }) {
   const pt = (value) => `${Math.round(value * 1000) / 1000}pt`
   const params = {
     'page.width': pt(page.width), 'page.height': pt(page.height), 'double.sided': '0',
@@ -268,7 +279,7 @@ function mainStylesheet({ stylesheet, styles, page, marks, numbers }) {
     }<xsl:otherwise>${markingBlocks(marks[''])}</xsl:otherwise></xsl:choose>`
   }
   const band = (height, content) => `<fo:block-container height="${pt(height)}" display-align="center">${content || '<fo:block/>'}</fo:block-container>`
-  const number = numbers ? '<fo:block text-align="right" font-family="Liberation Sans" font-size="9pt"><fo:page-number/> / <fo:page-number-citation-last ref-id="sheetfed-end"/></fo:block>' : '<fo:block/>'
+  const number = numbers ? `<fo:block text-align="right" font-family="Liberation Sans" font-size="9pt"><fo:page-number/> / <fo:page-number-citation-last ref-id="${endId}"/></fo:block>` : '<fo:block/>'
   const footer = `<fo:table table-layout="fixed" width="100%"><fo:table-column column-width="proportional-column-width(1)"/><fo:table-column column-width="proportional-column-width(4)"/><fo:table-column column-width="proportional-column-width(1)"/><fo:table-body><fo:table-row><fo:table-cell><fo:block/></fo:table-cell><fo:table-cell><xsl:call-template name="sheetfed.marking"/><fo:block/></fo:table-cell><fo:table-cell>${number}</fo:table-cell></fo:table-row></fo:table-body></fo:table>`
   return `<?xml version="1.0" encoding="UTF-8"?>
 <xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:fo="http://www.w3.org/1999/XSL/Format">
@@ -348,6 +359,11 @@ const normalize = (text) => text.normalize('NFKC').toLowerCase().replace(/[\p{Wh
 function checkPdf(pdf, { expected, pages, document, marks, page, numbers }) {
   const printed = readPdf(pdf)
   if (printed.pages.length !== pages.length) throw new Error(`FOP laid out ${pages.length} pages but the PDF has ${printed.pages.length}.`)
+
+  // A style can bring its own page masters, so every page must be the size that the job asks for.
+  const size = ({ width, height }) => `${(width / UNITS.mm).toFixed(1)} × ${(height / UNITS.mm).toFixed(1)} mm`
+  refuseAll(`Every page must be ${size(page)}, the size that the job asks for`, printed.pages.flatMap((printedPage, index) =>
+    Math.abs(printedPage.width - page.width) > 0.05 || Math.abs(printedPage.height - page.height) > 0.05 ? [`page ${index + 1} is ${size(printedPage)}`] : []))
 
   // Every font must be in the PDF, or the text can look different, or be unreadable, on another computer.
   const fonts = new Map()

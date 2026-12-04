@@ -34,7 +34,7 @@ const pdf = await publish(job, {
 
 ## DocBook
 
-Sheetfed checks a DocBook 5 document against the DocBook schema, turns it into XSL-FO with the DocBook XSL stylesheets, and lays it out once with FOP. It refuses the job if any tool reports a problem, then checks the finished PDF: every font must be embedded, all the text must be printed once and be seen, and each page must show its marking and page number, with nothing else in its margins. See [decision 0026](docs/decisions/0026-publish-docbook-with-apache-fop.md).
+Sheetfed checks a DocBook 5 document against the DocBook schema, turns it into XSL-FO with the DocBook XSL stylesheets, and lays it out once with FOP. It refuses the job if any tool reports a problem, or if a page number or link refers to an id that is not in the document. Then it checks the finished PDF: every page must be the size that the job asks for, every font must be embedded, all the text must be printed once and be seen, and each page must show its marking and page number, with nothing else in its margins. With `target.date`, the same job gives the same bytes. See [decision 0026](docs/decisions/0026-publish-docbook-with-apache-fop.md).
 
 The tools are given in a JSON file. [ci/tools.json](ci/tools.json) has the paths of Debian's packages: `default-jre-headless docbook-xsl-ns docbook5-xml fop jing libsaxonhe-java`.
 
@@ -45,7 +45,7 @@ The tools are given in a JSON file. [ci/tools.json](ci/tools.json) has the paths
 ```
 
 - `page` gives the size, orientation, margins and page numbers, as for HTML. The markings are printed in the top and bottom margins, and the page number as "N / M" at the bottom right.
-- `styles` are XSL stylesheets that customise the DocBook XSL stylesheets, such as their [parameters](https://docbook.sourceforge.net/release/xsl/current/doc/fo/). They are imported in order, after Sheetfed's default house style, which uses the Liberation fonts. They cannot change the page, markings or page numbers.
+- `styles` are XSL stylesheets that customise the DocBook XSL stylesheets, such as their [parameters](https://docbook.sourceforge.net/release/xsl/current/doc/fo/). They are imported in order, after Sheetfed's default house style, which uses the Liberation fonts. They cannot change the job's page settings, markings or page numbers. A style that brings pages of another size is refused.
 - `fonts` are added to FOP's fonts. FOP also finds the fonts installed on the computer.
 - A part of the document chooses a marking from `markings.pages` with DocBook's `security` attribute: `<chapter security="annex">`. Only the document and the parts directly inside a set, book or part, such as chapters and appendices, start new pages, so only they can have a different marking.
 - `scripts`, `style`, `allowQuirksMode`, `page.border` and `page.padding` are only for HTML.
@@ -115,7 +115,7 @@ Only `document` and `target.type` are required. Unknown fields are errors, so a 
 | `scripts` | Runs scripts, in order. If one sets `window.publishReady` to a promise, printing waits for it. |
 | `page` | Sets CSS `@page` values: `size`, `orientation`, `margins`, `border` and `padding`. `numbers` adds "1 / 4". |
 | `markings` | The text of the markings: `classification`, `handling` and `pages` by default. Styles are supplied separately. |
-| `target.date` | Replaces Chromium's PDF dates so that output can be reproduced. If omitted, the current time is used. |
+| `target.date` | Replaces the PDF dates that Chromium or FOP writes, so that output can be reproduced. Whole seconds in UTC, such as `2026-12-01T00:00:00Z`. If omitted, the current time is used. |
 | `target.attachments` | Files to embed: `name`, `source`, and optional `mediaType` and `description`. Needs a finisher. |
 
 Files must be in the job folder or supplied by name. For example, `--file house.css=/srv/shared/house.css` supplies the file that the job calls `house.css`. In the library, use `files`. Supply every file that a shared stylesheet loads, too. Supplied files are used before files with the same name in the job folder. Symbolic links in the job folder cannot point outside it. Missing files and blocked page requests stop publishing. Sheetfed never needs a network connection. The tests check that fetches, frames, workers, WebSockets and WebRTC cannot reach a local server. This is **not a sandbox for untrusted documents or scripts**, and other network routes could exist, so also block network access outside the browser in production. Chromium's own sandbox stays on.

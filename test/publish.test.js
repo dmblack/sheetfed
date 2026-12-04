@@ -290,6 +290,8 @@ test('rejects invalid jobs', async () => {
   await bad({ markings: 'SECRET' }, /must be an object/)
   await bad({ page: { margins: '1mm } body { color: red' } }, /Invalid page\.margins/)
   await bad({ target: { type: 'pdf', date: '2026-02-30T00:00:00Z' } }, /target\.date/)
+  // A PDF date has whole seconds.
+  await bad({ target: { type: 'pdf', date: '2026-12-01T00:00:00.123Z' } }, /target\.date must look like/)
   await bad({ target: { type: 'docx' } }, /target\.type/)
   await bad({ target: { type: 'pdf', conformance: 'PDF/A-2b' } }, /Unknown field: target\.conformance/)
 })

@@ -60,9 +60,10 @@ export function validate(job) {
   only(job.target, 'target', 'type', 'date', 'attachments')
   if (job.target?.type !== 'pdf') throw new JobError('target.type must be "pdf".')
   if (job.target.date !== undefined) {
+    // A PDF date has whole seconds, and Sheetfed writes it in place of the date the tool wrote, at the same length.
     const time = new Date(job.target.date)
     const iso = Number.isNaN(time.getTime()) ? '' : time.toISOString().replace('.000Z', 'Z')
-    if (iso !== job.target.date || !/^\d{4}-/.test(iso)) {
+    if (iso !== job.target.date || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(iso)) {
       throw new JobError('target.date must look like 2026-12-01T00:00:00Z.')
     }
   }
