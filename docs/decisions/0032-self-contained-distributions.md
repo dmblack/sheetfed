@@ -1,6 +1,6 @@
 # 0032: Release self-contained distributions for Linux and Windows
 
-- **Status:** Proposed. Implemented: the changes in Sheetfed itself, the lock file, the build of both distributions and their inventories, and the Linux tests. Not yet: the tests on Windows, and the release workflow
+- **Status:** Proposed. Implemented and tested on Linux and on GitHub's Windows Server 2025 runner: the changes in Sheetfed itself, the lock file, both distributions and their inventories. Not yet: an ordinary Windows 10 or 11 computer, folders with spaces in their names, and the release workflow
 - **Date:** 2026-12-05
 - **Changes:** the release contents in [decision 0031](0031-release-an-npm-package.md). Keeps [decision 0003](0003-caller-supplies-dependencies.md) for the package: Sheetfed's code still never looks for its tools.
 
@@ -91,6 +91,9 @@ Each distribution's inventory is a CycloneDX 1.6 bill of materials, like the pac
 - The Linux distribution was 124 MB, and the Windows distribution 109 MB. Node's program is 153 MB unpacked on Linux, and Java 167 MB. Making each twice gave identical bytes, and both inventories were valid under the CycloneDX 1.6 schema.
 - In the Docker image `debian:trixie-slim`, with nothing installed, Node did not start: it needs `libatomic.so.1`. With only `libatomic1` added, the launcher published a DocBook job with the same layout and text as Debian's tools, with its layout, glyphs and resources, and every font from the distribution. With Poppler added too, the 41 tests that need no browser passed with the distribution's Node and tools.
 - The bundled Java has three libraries that load X11 or ALSA: its windows, its start-up image and its sound. Java runs headless, so it does not load them, and the X11 and ALSA libraries are not needed.
+- On GitHub's Windows Server 2025 runner, the Windows distribution's launcher published a DocBook job with only Windows' own folders on the `PATH`, so with no Node, Java or tools of the computer. The 41 tests that need no browser passed with the distribution's Node and tools, with Poppler from conda-forge. All the tests, with the runner's Chrome for HTML, passed, except three that do not apply to Windows: two stop Sheetfed with a signal, and one limits a file's size with bash.
+- The first runs on Windows found only problems in the tests, not in Sheetfed: Poppler and pdfinfo end lines with CR LF on Windows; Node's temporary folder there is `TEMP` or `TMP`, not `TMPDIR`; Windows has a font with Egyptian hieroglyphs, which the tests had used as a character that no font has, so they now use a Unicode noncharacter; Chrome took longer to start than one time limit allowed; and in Windows' fonts, words of thin digits had 55 to 58% of the usual word's ink, under the 60% at which the tests' layout check called a word hidden, so it is now 40%. Covered text has almost none.
+- Maven Central once answered 404 for the Saxon jar, which it has. The build tries a failed download twice more, and the hash decides whether the file is right.
 
 ## Consequences
 
