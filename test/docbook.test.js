@@ -1,5 +1,5 @@
 // Run with: FOP_TOOLS=ci/tools.json npm test   (also needs pdftotext from Poppler)
-// FOP_TOOLS is a JSON file with the paths that fop() in src/fop.js takes.
+// FOP_TOOLS is a tools file: JSON with the paths that fop() in src/fop.js takes, read by readToolsFile().
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -9,15 +9,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { after, before, test } from 'node:test'
-import { fop } from '../src/fop.js'
+import { readToolsFile } from '../src/fop.js'
 import { validate } from '../src/job.js'
 import { JobError, publish, publishWithLayout } from '../src/publish.js'
 
 let root
 let tools
-before(() => {
+before(async () => {
   assert.ok(process.env.FOP_TOOLS, 'Set FOP_TOOLS to a JSON file with the paths of the DocBook tools.')
-  tools = fop(JSON.parse(readFileSync(process.env.FOP_TOOLS, 'utf8')))
+  tools = await readToolsFile(process.env.FOP_TOOLS)
   root = mkdtempSync(join(tmpdir(), 'sheetfed-docbook-test-'))
 })
 after(() => root && rmSync(root, { recursive: true, force: true }))
@@ -194,8 +194,10 @@ test('a page number or link to an id that is not in the document is refused', as
 })
 
 test('a validator that fails without saying why does not pass the document', async () => {
-  const silent = fop({ ...JSON.parse(readFileSync(process.env.FOP_TOOLS, 'utf8')), jing: 'false' })
-  await assert.rejects(run(job(article('<para>Text.</para>')), { fop: silent }), /false failed with exit code 1 and gave no reason/)
+  // Node stands in for Jing, with the "schema" as its script, which fails without a word.
+  writeFileSync(join(root, 'silent.js'), 'process.exitCode = 1')
+  const silent = await readToolsFile(process.env.FOP_TOOLS, { jing: process.execPath, docbookRng: join(root, 'silent.js') })
+  await assert.rejects(run(job(article('<para>Text.</para>')), { fop: silent }), (error) => error.message === `${process.execPath} failed with exit code 1 and gave no reason.`)
 })
 
 test('text that a style prints in a margin is refused', async () => {
@@ -258,8 +260,7 @@ test('the layout gives where each part with an id is printed, on each page', asy
     })
   })
   // The fonts are those that the text is printed in, as the intermediate format names them, with their files.
-  const fontFile = (id) => JSON.parse(readFileSync(process.env.FOP_TOOLS, 'utf8')).fonts
-    .find((font) => `${font.family},${font.style ?? 'normal'},${{ normal: '400', bold: '700' }[font.weight ?? 'normal'] ?? font.weight}` === id).path
+  const fontFile = (id) => tools.fonts.find(({ family, style, weight }) => `${family},${style},${weight}` === id).path
   assert.deepEqual(resources.fonts.map(({ id }) => id).sort(), ['Liberation Sans,normal,400', 'Liberation Sans,normal,700', 'Liberation Serif,normal,400'])
   for (const font of resources.fonts) {
     assert.deepEqual(font.bytes, await readFile(fontFile(font.id)))
@@ -430,7 +431,6 @@ test('images that are outside the job folder, unknown, unsafe or without a text 
 
 // It publishes four times.
 test('FOP is given only the fonts that the job and the tools supply, and the fonts it used are given', { timeout: 90_000 }, async () => {
-  const listed = JSON.parse(readFileSync(process.env.FOP_TOOLS, 'utf8'))
   const body = article('<para>Plain, <emphasis>leaning</emphasis> and <emphasis role="bold">heavy</emphasis>.</para>')
   // A family that was not supplied is refused, even with another family after it that FOP would use instead.
   await assert.rejects(run(job(body, { styles: { parameters: { 'body.font.family': 'Not Supplied, Liberation Serif' } } })),
@@ -439,11 +439,11 @@ test('FOP is given only the fonts that the job and the tools supply, and the fon
   const generic = await publishWithLayout(job(body, { styles: { parameters: { 'body.font.family': 'serif' } } }), { fop: tools, root, policies: [] })
   assert.ok(generic.resources.fonts.some(({ id }) => id === 'Liberation Serif,normal,400'))
   // A style of a family that was not supplied is refused, not printed in another style.
-  const upright = fop({ ...listed, fonts: listed.fonts.filter(({ style }) => style !== 'italic') })
+  const upright = await readToolsFile(process.env.FOP_TOOLS, { fonts: tools.fonts.filter(({ style }) => style !== 'italic') })
   await assert.rejects(run(job(body), { fop: upright }), (error) => error instanceof JobError &&
     error.message.includes('No font was supplied for Liberation Serif in italic, weight 400. Add it to the job\'s fonts or the tools\' fonts.'))
   // A job's font replaces the tools' font with the same family, style and weight.
-  const sans = listed.fonts.find(({ family, style, weight }) => family === 'DejaVu Sans' && style === 'normal' && weight === 'normal')
+  const sans = tools.fonts.find(({ family, style, weight }) => family === 'DejaVu Sans' && style === 'normal' && weight === '400')
   mkdirSync(join(root, 'fonts'), { recursive: true })
   writeFileSync(join(root, 'fonts/replacement.ttf'), readFileSync(sans.path))
   const replaced = await publishWithLayout(job(body, { fonts: [{ family: 'Liberation Serif', source: 'fonts/replacement.ttf', weight: '400' }] }), { fop: tools, root, policies: [] })
@@ -453,8 +453,8 @@ test('FOP is given only the fonts that the job and the tools supply, and the fon
   // Weights and styles must be ones that FOP has.
   await assert.rejects(run(job(body, { fonts: [{ family: 'Liberation Serif', source: 'fonts/replacement.ttf', weight: 'heavy' }] })),
     (error) => error instanceof JobError && /fonts\[0\]\.weight must be normal, bold or 100 to 900, not heavy/.test(error.message))
-  assert.throws(() => fop({ ...listed, fonts: [{ family: 'Liberation Serif', path: sans.path, style: 'slanted' }] }), /fonts\[0\]\.style must be normal, italic or oblique/)
-  assert.throws(() => fop({ ...listed, fonts: [{ family: 'Liberation Serif' }] }), /fonts\[0\] needs a path/)
+  await assert.rejects(readToolsFile(process.env.FOP_TOOLS, { fonts: [{ family: 'Liberation Serif', path: sans.path, style: 'slanted' }] }), /fonts\[0\]\.style must be normal, italic or oblique/)
+  await assert.rejects(readToolsFile(process.env.FOP_TOOLS, { fonts: [{ family: 'Liberation Serif' }] }), /fonts\[0\] needs a path/)
 })
 
 test('text that is missing from the finished PDF is refused', async () => {

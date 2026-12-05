@@ -16,7 +16,7 @@ const HELP = `Usage: sheetfed <job.json> <output.pdf> --tools <tools.json> [opti
 Use - as the output to write the PDF to standard output. Messages go to standard error.
 
   --tools <file>        JSON with the paths of java, saxon, jing, fop, docbookXsl, docbookRng and fonts;
-                        paths that start with ./ or ../ are relative to the file
+                        paths that start with ./ or ../ are relative to the file. Default: SHEETFED_TOOLS
   --layout <file>       DocBook: also write where each part with an xml:id is printed, as JSON
   --intermediate <file> DocBook: also write the pages as FOP laid them out, in FOP's intermediate format (XML)
   --glyphs <file>       DocBook: also write where each glyph of the intermediate format's text is printed, as JSON
@@ -159,7 +159,9 @@ async function main() {
   const [jobFile, output] = positionals
   const job = await readJob(jobFile)
   const docbook = isDocBook(job)
-  if (docbook && !values.tools) throw new UsageError(`${job.document} is DocBook, so --tools is required.\n\n${HELP}`)
+  // A self-contained distribution's launcher sets SHEETFED_TOOLS to its own tools.
+  const tools = values.tools ?? (process.env.SHEETFED_TOOLS || undefined)
+  if (docbook && !tools) throw new UsageError(`${job.document} is DocBook, so --tools is required.\n\n${HELP}`)
   if (!docbook && !values.browser) throw new UsageError(`${job.document ?? 'The document'} is HTML, so --browser is required.\n\n${HELP}`)
   // The layout and what comes with it are only for DocBook, and each is written to a place of its own.
   const extras = ['layout', 'intermediate', 'glyphs', 'resources'].filter((name) => values[name] !== undefined)
@@ -174,7 +176,7 @@ async function main() {
     taken.push(place)
   }
   const options = {
-    fop: docbook ? await readTools(values.tools) : undefined,
+    fop: docbook ? await readTools(tools) : undefined,
     browser: docbook ? undefined : chromium(values.browser),
     root: dirname(jobFile),
     files: readFiles(values.file),

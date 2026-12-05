@@ -48,6 +48,28 @@ The version is the tag of the commit, if no files have changed. Otherwise, it is
 
 Making the package twice from the same files gave identical bytes. Another version of npm could make other bytes.
 
+## Make the self-contained distributions
+
+Each distribution has Node, Java, FOP, Saxon, Jing, the DocBook XSL stylesheets and schema, and fonts, so that it publishes DocBook with nothing else installed. See [decision 0032](decisions/0032-self-contained-distributions.md). They are not in releases yet.
+
+You need Linux, Node 26, Git, and `tar`, `xz`, `bzip2`, `unzip`, `zip` and `readelf`.
+
+```sh
+make distributions
+```
+
+This makes the package, then `dist/sheetfed-<version>-linux-x64.tar.gz` and `dist/sheetfed-<version>-win-x64.zip`, each with its inventory, `.cdx.json`. The files that they are made from are listed in [ci/distribution/parts.json](../ci/distribution/parts.json), with their hashes, and are downloaded once to `~/.cache/sheetfed`, or `SHEETFED_CACHE`. What each distribution needs from the operating system is in [ci/distribution/needs.json](../ci/distribution/needs.json).
+
+To check a distribution on the computer it is for, unpack it and run [ci/distribution/check.js](../ci/distribution/check.js) with its own Node:
+
+```sh
+sheetfed-<version>-linux-x64/node/bin/node ci/distribution/check.js sheetfed-<version>-linux-x64
+```
+
+The Distributions workflow on GitHub makes both and tests each on its own platform, on pull requests to `main` and on pushes to `wip/` branches.
+
+To change a part's version, change its URL, hash and version in `parts.json`, and run the tests with the new distribution.
+
 ## Make a release
 
 `make release` and `make tag` do the steps on your computer, like this:

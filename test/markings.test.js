@@ -6,9 +6,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { chromium } from '../src/chromium.js'
+import { readToolsFile } from '../src/fop.js'
 import { createMarkings, JobError, publish } from '../src/publish.js'
 
-const FONT = '/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf'
+// A font file to supply, from the DocBook tools' fonts when FOP_TOOLS is set.
+const FONT = process.env.FOP_TOOLS && (await readToolsFile(process.env.FOP_TOOLS)).fonts
+  .find(({ family, style, weight }) => family === 'Liberation Serif' && style === 'normal' && weight === '700')?.path
 let root
 before(() => {
   assert.ok(process.env.BROWSER, 'Set BROWSER to a Chromium executable.')
@@ -80,7 +83,7 @@ test('rejects invalid results from a marking function', async () => {
   await assert.rejects(print('', '<p>text</p>', {}, { markings: () => ({ '': { 'top-center': { content: 'nonsense(' } } }) }), /could not be added/)
 })
 
-test('prints unusual text exactly and uses a supplied font', { skip: !existsSync(FONT) && 'Liberation fonts are not installed' }, async () => {
+test('prints unusual text exactly and uses a supplied font', { skip: !(FONT && existsSync(FONT)) && 'needs FOP_TOOLS with Liberation Serif Bold' }, async () => {
   copyFileSync(FONT, join(root, 'font.ttf'))
   const text = `A"\; } <b> 'é' {1}`
   const pdf = await print('', '<p>text</p>', { markings: { classification: text }, fonts: [{ family: 'Supplied', source: 'font.ttf' }] },

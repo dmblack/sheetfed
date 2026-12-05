@@ -226,10 +226,15 @@ test('refuses quirks mode unless the job allows it', async () => {
 })
 
 test('missing, outside, remote and broken files stop publishing', async () => {
-  symlinkSync('/etc/hostname', join(root, 'link.txt'))
+  // A link to a file outside the job folder. Windows lets only some users make links.
+  const outside = mkdtempSync(join(tmpdir(), 'sheetfed-link-'))
+  writeFileSync(join(outside, 'secret.txt'), 'secret')
+  let linked = true
+  try { symlinkSync(join(outside, 'secret.txt'), join(root, 'link.txt')) } catch (error) { if (error.code !== 'EPERM') throw error; linked = false }
   writeFileSync(join(root, 'bad.woff2'), 'not a font')
   await assert.rejects(run(job('<img src="missing.png">')), /missing\.png/)
-  await assert.rejects(run(job('<img src="link.txt">')), /Outside the job folder/)
+  if (linked) await assert.rejects(run(job('<img src="link.txt">')), /Outside the job folder/)
+  rmSync(outside, { recursive: true, force: true })
   await assert.rejects(run(job('<img src="..%2f..%2fetc%2fhostname">')), /Outside the job folder|ENOENT/)
   await assert.rejects(run(job('<img src="https://example.com/x.png">')), /not a supplied file/)
   await assert.rejects(run(job('<p>', { styles: ['missing.css'] })), /missing\.css/)
@@ -319,7 +324,7 @@ test('any connection can be supplied, and it is always closed', async () => {
   assert.match(readInfo(fromFake).Producer, /^Sheetfed development; unknown browser$/)
   await assert.rejects(run(job('<p>'), { browser: fake('Page.printToPDF'), timeout: 200 }), /timed out/)
   assert.equal(closed, 2)
-  await assert.rejects(run(job('<p>'), { browser: '/usr/bin/chromium' }), /browser function/)
+  await assert.rejects(run(job('<p>'), { browser: 'chromium' }), /browser function/)
 })
 
 test('nothing in the document can change between the check and printing', async () => {

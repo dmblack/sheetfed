@@ -29,7 +29,6 @@ The first candidate waits for the self-contained distributions for Linux and Win
 - [ ] Release workflow reviewed, and tested on GitHub with a draft release
 - [ ] The package has our licence, and the release has its SHA-256 hash and an SBOM of its whole surface
 - [ ] Each distribution has the licence and notice files of every part, and an inventory with each file's hash, each part's version, licence and source, and what it needs from the operating system
-- [ ] The Chromium in the distributions may be redistributed under an open-source licence
 - [ ] Signed build provenance can be verified
 - [ ] The downloaded package, not a local one, has been installed and tested on a clean machine
 - [ ] Previous release or rollback plan recorded

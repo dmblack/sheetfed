@@ -1,0 +1,29 @@
+{
+  "about": "What each distribution needs from the operating system, which it does not include, as found by running it where nothing else is installed. ci/distribution/build.js puts this in each inventory, and refuses a bundled program that loads a library that is not here, unless the program is one that Sheetfed does not load. See docs/decisions/0032-self-contained-distributions.md.",
+  "linux-x64": {
+    "system": "Linux on x64, with the GNU C Library",
+    "tested": "The Docker image debian:trixie-slim, with only libatomic1 added, published a DocBook job with the same layout and text as Debian's tools.",
+    "libraries": {
+      "libatomic.so.1": "Loaded by Node. libatomic1 on Debian and Ubuntu, libatomic on Fedora and Red Hat. Minimal container images do not have it.",
+      "libstdc++.so.6": "Loaded by Node. The GNU C++ library, which most Linux systems have.",
+      "libgcc_s.so.1": "Loaded by Node. Part of GCC's runtime, which most Linux systems have.",
+      "libc.so.6": "The GNU C Library.",
+      "libm.so.6": "The GNU C Library.",
+      "libdl.so.2": "The GNU C Library.",
+      "libpthread.so.0": "The GNU C Library.",
+      "librt.so.1": "The GNU C Library.",
+      "ld-linux-x86-64.so.2": "The GNU C Library."
+    },
+    "notLoaded": {
+      "java/lib/libawt_xawt.so": "Java's X11 windows. Sheetfed runs Java headless, which does not load it, so the X11 libraries are not needed.",
+      "java/lib/libsplashscreen.so": "Java's start-up image, which is not shown.",
+      "java/lib/libjsound.so": "Java's sound, which is not used, so ALSA is not needed."
+    }
+  },
+  "win-x64": {
+    "system": "Windows 10, Windows Server 2016 or later, on x64",
+    "tested": "Not tested yet.",
+    "libraries": {},
+    "notLoaded": {}
+  }
+}

@@ -27,7 +27,7 @@ function job(extra = {}) {
   return path('job.json')
 }
 function start(args, env = {}) {
-  const { STRICT_MARKINGS, CLASSIFICATION, DLM, ...clean } = process.env
+  const { STRICT_MARKINGS, CLASSIFICATION, DLM, SHEETFED_TOOLS, ...clean } = process.env
   const child = spawn(command, [...prefix, ...args], { env: { ...clean, TMPDIR: temp, ...env } })
   const out = []
   let err = ''
@@ -66,7 +66,8 @@ test('a DocBook job needs --tools, and is published with them', { timeout: 90_00
   writeFileSync(path('tools.json'), '{"fop": "/usr/bin/fop"}')
   const missing = await run([path('docbook.json'), path('docbook.pdf'), '--tools', path('tools.json')])
   assert.deepEqual([missing.code, missing.err.trim()], [2, `${path('tools.json')}: The FOP tools need a path for saxon.`])
-  const published = await run([path('docbook.json'), '-', '--tools', resolve(process.env.FOP_TOOLS)])
+  // SHEETFED_TOOLS gives the tools when --tools does not, as a self-contained distribution's launcher sets it.
+  const published = await run([path('docbook.json'), '-'], { SHEETFED_TOOLS: resolve(process.env.FOP_TOOLS) })
   assert.equal(published.code, 0, published.err)
   assert.equal(published.out.subarray(0, 5).toString(), '%PDF-')
   assert.equal(existsSync(path('docbook.pdf')), false)

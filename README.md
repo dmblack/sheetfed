@@ -20,7 +20,7 @@ Then use `npx sheetfed` for the command line, and `import { publish } from 'shee
 
 ## Use
 
-A job whose document ends in `.xml` or `.dbk` is DocBook, and needs `--tools`. Any other document is HTML, and needs `--browser`.
+A job whose document ends in `.xml` or `.dbk` is DocBook, and needs `--tools`, or a tools file in `SHEETFED_TOOLS`. Any other document is HTML, and needs `--browser`.
 
 ```sh
 node src/cli.js report/job.json out.pdf --tools ci/tools.json            # DocBook
@@ -373,7 +373,7 @@ Treat byte-identical output as something to test for a fixed setup. Compare the 
 
 ## Test
 
-The tests need Poppler (`pdftotext`, `pdftoppm` and `pdfinfo`) and the DocBook tools, given as a JSON file of their paths.
+The tests need Poppler (`pdftotext`, `pdftoppm`, `pdfinfo` and `pdffonts`) on the `PATH`, a browser in `BROWSER`, and the DocBook tools and their fonts in a tools file, `FOP_TOOLS`. They use no other paths on the computer, so they can run on other platforms with other tools.
 
 ```sh
 BROWSER=/usr/bin/chromium FOP_TOOLS=ci/tools.json npm test
