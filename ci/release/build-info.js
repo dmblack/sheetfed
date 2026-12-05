@@ -1,16 +1,14 @@
-// Run this in the test image. Prints the tools and browsers that built and tested the binary.
-import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+// Run this in the test image. Prints the Node, npm, tools, browsers and fonts that made and tested the package.
+import { execFileSync, spawnSync } from 'node:child_process'
 
 const run = (command, ...args) => execFileSync(command, args).toString().trim()
-const packages = ['chromium', 'chromium-headless-shell', 'fonts-dejavu-core', 'fonts-liberation', 'poppler-utils']
+const packages = ['chromium', 'chromium-headless-shell', 'default-jre-headless', 'libsaxonhe-java', 'jing', 'fop', 'docbook-xsl-ns',
+  'docbook5-xml', 'fonts-liberation', 'fonts-dejavu-core', 'fonts-dejavu-extra', 'fonts-freefont-ttf', 'poppler-utils']
 
 console.log(JSON.stringify({
-  platform: `${process.platform}-${process.arch}`,
-  node: { version: process.versions.node, sha256: createHash('sha256').update(readFileSync(process.execPath)).digest('hex') },
-  nodeComponents: process.versions,
-  esbuild: run('node_modules/.bin/esbuild', '--version'),
-  strip: run('strip', '--version').split('\n')[0],
+  node: process.versions.node,
+  npm: run('npm', '--version'),
+  // Java writes its version to standard error.
+  java: spawnSync('java', ['-version']).stderr.toString().split('\n')[0].trim(),
   testedWith: Object.fromEntries(packages.map((name) => [name, run('dpkg-query', '-W', '-f=${Version}', name)]))
 }, null, 2))

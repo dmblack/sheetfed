@@ -19,15 +19,15 @@ Do not rewrite the decision in an accepted record. Add a new record that replace
 | [0007](0007-file-and-network-access.md) | Load files only from the job folder or the caller | Accepted (file sources); Implemented (details) |
 | [0008](0008-finishers-and-pdfa.md) | Use finishers for attachments, and leave PDF/A to callers | Accepted |
 | [0009](0009-reproducibility.md) | Support reproducible output without guaranteeing it | Accepted. The part about not checking PDFs has been replaced by [0020](0020-page-numbers-and-footnotes.md) and [0021](0021-missing-characters-and-unsupported-features.md) |
-| [0010](0010-node-and-single-binary.md) | Write in plain JavaScript and release a Node binary | Accepted |
+| [0010](0010-node-and-single-binary.md) | Write in plain JavaScript and release a Node binary | Accepted (plain JavaScript); Replaced (the binary) by 0031 |
 | [0011](0011-starting-and-stopping.md) | Define clear results, errors and stop behaviour | Accepted |
-| [0012](0012-build-release-and-update.md) | Build, release and update through GitHub | Accepted (GitHub, development-only Docker and release contents); Implemented (checks and release workflow). The release workflow has not run on GitHub yet |
+| [0012](0012-build-release-and-update.md) | Build, release and update through GitHub | Accepted (GitHub and development-only Docker); Implemented (checks and release workflow). The release workflow has not run on GitHub yet. Release contents replaced by 0031 |
 | [0013](0013-name.md) | Name the project Sheetfed | Accepted |
 | [0014](0014-mit-licence.md) | Use the MIT licence | Accepted |
 | [0015](0015-no-container-support.md) | Do not support containers | Accepted |
 | [0016](0016-mission.md) | Set a publishing-only mission | Accepted |
 | [0017](0017-pluggable-policies.md) | Make policy checks optional and pluggable | Accepted (optional, pluggable checks); Implemented (details) |
-| [0018](0018-date-versions.md) | Use dates as versions | Accepted (date format and release tags); Implemented (details) |
+| [0018](0018-date-versions.md) | Use dates as versions | Accepted (dates and release tags); Implemented (details); format changed by 0031 |
 | [0019](0019-content-check.md) | Refuse to publish when content could be lost | Accepted (guard rails without guarantees); Implemented (details) |
 | [0020](0020-page-numbers-and-footnotes.md) | Add contents page numbers and footnotes | Accepted (requirement); Implemented (details) |
 | [0021](0021-missing-characters-and-unsupported-features.md) | Refuse missing characters and unsupported features | Accepted (missing characters); Implemented (unsupported features) |
@@ -40,3 +40,4 @@ Do not rewrite the decision in an accepted record. Add a new record that replace
 | [0028](0028-styles-as-data.md) | Give DocBook styles as data, in the DocBook XSL stylesheets' own terms | Accepted; Implemented, except the JSON Schema |
 | [0029](0029-where-each-part-is-printed.md) | Give where each part of a DocBook document is printed | Accepted (regions for each part with an id, from FOP's one layout); Implemented (details) |
 | [0030](0030-every-font-is-supplied.md) | Supply every font, and give the fonts, images and glyphs that the pages use | Accepted; Implemented (details) |
+| [0031](0031-release-an-npm-package.md) | Release an npm package, not a binary | Accepted; Implemented. The release workflow has not run on GitHub yet |

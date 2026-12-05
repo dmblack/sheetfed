@@ -23,7 +23,7 @@ Checked on 2026-12-01:
 - Anyone can use, change, share or sell Sheetfed without payment. Copies must keep the copyright and licence notice. There is no warranty.
 - Other people's versions can be closed source.
 - There is no explicit patent grant.
-- The build puts `LICENSE` and `LICENSE-node.txt` beside the binary, and fails if either is missing. Include both when sharing the binary.
+- The build puts `LICENSE` and `LICENSE-node.txt` beside the binary, and fails if either is missing. Include both when sharing the binary. Since [decision 0031](0031-release-an-npm-package.md), there is no binary: the npm package has only Sheetfed's own code and its `LICENSE`.
 - Check the licences again when Node or any dependency changes. Tools supplied by the caller have their own licences.
 
 ## Alternatives

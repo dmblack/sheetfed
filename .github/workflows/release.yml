@@ -1,9 +1,9 @@
 name: Release
 
-# Runs only for version tags, such as 2026.12.01-rc1. It creates a draft, and a person publishes it.
+# Runs only for version tags, such as 2026.12.5-rc.1. It creates a draft, and a person publishes it.
 on:
   push:
-    tags: ['20[0-9][0-9].[0-9][0-9].[0-9][0-9]*']
+    tags: ['20[0-9][0-9].[0-9]*']
 
 permissions: {}
 
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Builds and tests the binary. This job can only read the repository.
+  # Makes and tests the npm package. This job can only read the repository.
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -32,18 +32,17 @@ jobs:
       # The same settings as ci.yml, for the same reasons. See decision 0012.
       - name: Allow user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Build the binary and run every test
+      - name: Make the package and run every test
         shell: bash # Uses pipefail, so a failed test stops the release.
         run: >
           docker run --name tested --init --network=none --shm-size=1g
           --cap-drop=ALL --security-opt=no-new-privileges
           --security-opt=seccomp=unconfined --security-opt=apparmor=unconfined
           --env SHEETFED_VERSION="$VERSION" sheetfed-ci 2>&1 | tee test.log
-      - name: Copy the tested binary and create the release files
+      - name: Copy the tested package and create the release files
         run: |
           docker cp tested:/app/dist tested-dist
           docker run --rm --network=none sheetfed-ci node ci/release/build-info.js > build-info.json
-          test "$(tested-dist/sheetfed --version)" = "$VERSION"
           node ci/release/package.js "$VERSION" tested-dist build-info.json test.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

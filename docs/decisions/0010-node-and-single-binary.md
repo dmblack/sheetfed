@@ -1,6 +1,6 @@
 # 0010: Write in plain JavaScript and release a Node binary
 
-- **Status:** Accepted
+- **Status:** Accepted (plain JavaScript); Replaced (the binary) by [decision 0031](0031-release-an-npm-package.md), which releases an npm package instead
 - **Date:** 2026-12-01
 
 ## Decision

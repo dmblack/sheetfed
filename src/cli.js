@@ -83,7 +83,8 @@ async function readJob(file) {
 }
 
 // Finishers and policies are code, so they come from the command line and never from the job file.
-// require() also works in the compiled binary, where import() cannot load outside files.
+// require() loads CommonJS and ES modules, but not ES modules with top-level await. It was chosen for the binary that
+// Sheetfed was built as before, where import() could not load outside files.
 function load(file) {
   const path = resolve(file)
   const module = createRequire(path)(path)

@@ -16,7 +16,7 @@ Add two entries to the PDF's document information:
 
 Record the names the job uses, never paths on the machine. Record the marking text, which already appears on every page and which other systems can read from metadata. `"metadata": "minimal"` records only the versions and hashes, for jobs whose file names or settings should not be in the file.
 
-Do not hash the Sheetfed or Chromium executables. A release binary is identified by its version and the hash in the release's `SHA256SUMS`. Chromium also uses shared libraries, resource packs and ICU data, so a hash of its executable would not identify the build, and hashing it would slow every job. Chromium's source revision identifies what it was built from.
+Do not hash the Sheetfed or Chromium executables. A release package is identified by its version and the hash in the release's `SHA256SUMS`. Chromium also uses shared libraries, resource packs and ICU data, so a hash of its executable would not identify the build, and hashing it would slow every job. Chromium's source revision identifies what it was built from.
 
 Append the entries as a standard PDF update with a new document information object, index and trailer that points to Chromium's. Chromium's bytes and its original document information stay in the file unchanged. The PDF reader in `pdf.js` follows these updates.
 

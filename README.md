@@ -8,6 +8,16 @@ Sheetfed only publishes. It does not convert source content, or store, archive o
 
 **Status:** working prototype. All tests pass on Linux with Node 26, using Debian's `chromium` and `chromium-headless-shell` 156.0.8078.114, and Debian's FOP 2.10, Saxon HE 9.9, Jing 20181222 and DocBook XSL 1.79.2. The job format may change. See the [design decisions](docs/decisions/README.md) and [release checklist](docs/release-checklist.md).
 
+## Install
+
+Each release is an npm package, attached to its [GitHub release](https://github.com/dmblack/sheetfed/releases). It is not on the npm registry. It needs Node 26 or later, and has no dependencies:
+
+```sh
+npm install https://github.com/dmblack/sheetfed/releases/download/2026.12.5-rc.1/sheetfed-2026.12.5-rc.1.tgz
+```
+
+Then use `npx sheetfed` for the command line, and `import { publish } from 'sheetfed'` for the library, with `sheetfed/fop`, `sheetfed/chromium` and `sheetfed/markings`. The examples below run from a checkout of the source instead. See [packaging and releasing](docs/releasing.md).
+
 ## Use
 
 A job whose document ends in `.xml` or `.dbk` is DocBook, and needs `--tools`. Any other document is HTML, and needs `--browser`.
@@ -330,8 +340,8 @@ PDF/A is outside Sheetfed's scope. Callers who need it can supply a finisher, an
 Sheetfed records how each PDF was made in its document information, which PDF viewers show as document properties:
 
 ```text
-Producer: Sheetfed 2026.12.01-rc1; HeadlessChrome/156.0.8078.79
-Sheetfed: {"sheetfed":"2026.12.01-rc1","browser":"HeadlessChrome/156.0.8078.79 @a21ce95c…",
+Producer: Sheetfed 2026.12.5-rc.1; HeadlessChrome/156.0.8078.79
+Sheetfed: {"sheetfed":"2026.12.5-rc.1","browser":"HeadlessChrome/156.0.8078.79 @a21ce95c…",
            "document":"document.html sha256:5e1c…","styles":["house.css sha256:9b07…"],
            "page":{"size":"A4","margins":"20mm"},"markings":{"classification":"OFFICIAL"}}
 ```
@@ -386,22 +396,20 @@ The tests cover the command, library, content check, page layout and DocBook pub
 
 ## Develop, build and release
 
-**Develop:** run directly from source; there is no build step. Run `npm test` with each supported browser.
+**Develop:** run directly from source; there is no build step. Run `npm test` with each supported browser. `make help` lists shortcuts for testing, packaging and releasing.
 
-**Build:** `npm ci && npm run build` creates `dist/sheetfed`. This uses Node's [single executable](https://nodejs.org/api/single-executable-applications.html) feature, which Node 26 marks as "active development". esbuild is a build tool only and is not a runtime npm dependency. To test the binary:
+**Package:** `npm run pack` makes the npm package, `dist/sheetfed-<version>.tgz`, of `src/`, `LICENSE`, `README.md` and `package.json`. It is about 0.1 MB. To test it as a user would install it:
 
 ```sh
-SHEETFED=dist/sheetfed BROWSER=/usr/bin/chromium-headless-shell node --test test/cli.test.js
+npm install --prefix /tmp/sheetfed-installed --offline dist/sheetfed-*.tgz
+SHEETFED=/tmp/sheetfed-installed/node_modules/.bin/sheetfed BROWSER=/usr/bin/chromium-headless-shell FOP_TOOLS=ci/tools.json node --test test/cli.test.js
 ```
 
-- The Linux x64 binary is 117 MB, or about 41 MB with gzip. Almost all of it is Node; our code is about 0.02 MB. The build strips Node first, using `strip` from binutils. Do not strip the finished binary: that made it crash.
-- Users do not need to install Node or npm, but they do need the C and C++ system libraries that Node uses. **Chromium, fonts and finishers are not included.**
-- `--finish` can load JavaScript modules and their installed dependencies from outside the binary. It uses `require()`, so modules cannot use top-level `await`.
-- The binary ignores `NODE_OPTIONS`, so that variable cannot load code into it. Running from source does not have this protection.
-- Building twice on the same machine gave identical files. Use the same Node and esbuild versions to repeat a build.
-- Only Linux x64 has been built and tested. Node's regular tests of this feature do not cover Alpine Linux or Intel Macs.
+- Sheetfed was built as a 117 MB Node binary before. That binary is not built for now; see [decision 0031](docs/decisions/0031-release-an-npm-package.md).
+- `--finish` loads JavaScript modules and their installed dependencies with `require()`, so modules cannot use top-level `await`.
+- Node's `NODE_OPTIONS` can load code into Sheetfed. Run it in an environment that you control.
 
-**Check:** GitHub tests the source and binary on both browsers. Docker is used only in development, to give these tests a known Debian system. Sheetfed [does not support running in containers](docs/decisions/0015-no-container-support.md). To run the same checks locally:
+**Check:** GitHub tests the source and the installed package on both browsers. Docker is used only in development, to give these tests a known Debian system. Sheetfed [does not support running in containers](docs/decisions/0015-no-container-support.md). To run the same checks locally:
 
 ```sh
 docker build -f ci/Dockerfile -t sheetfed-ci .
@@ -412,7 +420,7 @@ docker run --rm --init --network=none --shm-size=1g --cap-drop=ALL \
 
 The two `unconfined` options let Chromium start its own sandbox. They are for testing only; see [decision 0012](docs/decisions/0012-build-release-and-update.md).
 
-**Release:** see [building and releasing](docs/releasing.md) for how to build from source, check a download or make a release.
+**Release:** see [packaging and releasing](docs/releasing.md) for how to install a release, check a download, make a package from source or make a release.
 
 **Run in production:** use one process and one browser per job, as an unprivileged user, with CPU, memory and overall time limits. Use a private temporary folder that is cleared if a process is killed. Retry code 1 only when the cause may be temporary; codes 2 and 3 need a change first.
 
@@ -426,7 +434,7 @@ The flag stops Chromium using the keyring and protects its saved data less stron
 
 ## Licence
 
-Sheetfed uses the [MIT licence](LICENSE). The binary also contains Node and the components built into it, which have their own licences. The build puts both licence files, `LICENSE` and `LICENSE-node.txt`, beside the binary. Include both when sharing it.
+Sheetfed uses the [MIT licence](LICENSE), which is in the package.
 
 Chromium, fonts, finishers and other supplied tools are not included and have their own licences.
 

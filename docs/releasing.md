@@ -1,22 +1,17 @@
-# Building and releasing
+# Packaging and releasing
 
-## Build from source
+Each release is an npm package, `sheetfed-<version>.tgz`, attached to the GitHub release. It has the library and the command line, and no dependencies. It is not on the npm registry. See [decision 0031](decisions/0031-release-an-npm-package.md).
 
-You need Linux x64, Git, npm, `strip` (from binutils) and the official build of Node 26.13.0. You do not need Docker.
+## Install a release
+
+Use Node 26 or later. Install the package from the release, so that npm's lockfile records its hash:
 
 ```sh
-git clone https://github.com/dmblack/sheetfed.git
-cd sheetfed
-git checkout 2026.12.01-rc1   # Use the tag you want to build.
-npm ci --ignore-scripts
-npm run build
-./dist/sheetfed --version
-sha256sum dist/sheetfed
+npm install https://github.com/dmblack/sheetfed/releases/download/2026.12.5-rc.1/sheetfed-2026.12.5-rc.1.tgz
+npx sheetfed --version
 ```
 
-Compare the hash with the binary's hash in the release's `SHA256SUMS`. They should match if you use the Node, esbuild and `strip` versions in `manifest.json`. A different version of any of these can change the binary. In a rehearsal on 2026-12-01, a build from source without Docker was identical to the tested release binary.
-
-The version comes from the Git tag. Without a tag, it is the commit. It ends in `-dirty` if any tracked files have changed. If you build from a source archive, which has no Git history, set `SHEETFED_VERSION`.
+Chromium, the DocBook tools and fonts are not included. Each release's `manifest.json` lists the versions it was tested with.
 
 ## Check a download
 
@@ -24,34 +19,62 @@ Put all the files from a release in one folder, then run:
 
 ```sh
 sha256sum --check --strict SHA256SUMS
-gh attestation verify sheetfed-2026.12.01-rc1-linux-x64 --repo dmblack/sheetfed
+gh attestation verify sheetfed-2026.12.5-rc.1.tgz --repo dmblack/sheetfed
 ```
 
-The first command checks that the files match the published hashes. The second checks that GitHub's release workflow for this repository signed the binary. Then make the binary executable with `chmod +x`.
+The first command checks that the files match the published hashes. The second checks that GitHub's release workflow for this repository signed the package.
 
 | File | Contents |
 | --- | --- |
-| `sheetfed-<version>-linux-x64` | The binary. It does not include Chromium, fonts or finishers. |
-| `manifest.json` | The commit, build tools, tested browsers and fonts, and the size and hash of most files |
-| `sbom.cdx.json` | CycloneDX software bill of materials for the binary, plus the esbuild build tool |
-| `CHANGELOG.md` | Changes since the last release, starting with breaking changes |
-| `LICENSE`, `LICENSE-node.txt` | Licences for Sheetfed, and for Node and its components |
+| `sheetfed-<version>.tgz` | The npm package: `src/`, `LICENSE`, `README.md`, `CHANGELOG.md` and `package.json` |
+| `manifest.json` | The commit; the Node, npm and Java that tested it; the Debian versions of the browsers, DocBook tools and fonts it was tested with; and the size and hash of the other files |
+| `sbom.cdx.json` | CycloneDX 1.6 software bill of materials: the package and the hash of every file in it; Node, which runs it; the browsers, DocBook tools and fonts that the caller supplies, which are not included, at the versions it was tested with; and npm and Poppler, which only made and tested it |
+| `CHANGELOG.md` | The release's section of the changelog: the commits since the release before it |
 | `SHA256SUMS` | Hashes of all the other files |
+
+## Make a package from source
+
+You need Git, Node 26 and npm. You do not need Docker.
+
+```sh
+git clone https://github.com/dmblack/sheetfed.git
+cd sheetfed
+git checkout 2026.12.5-rc.1   # Use the tag you want.
+npm run pack
+sha256sum dist/sheetfed-*.tgz
+```
+
+The version is the tag of the commit, if no files have changed. Otherwise, it is made from the commit, such as `0.0.0-g7ab5300c1234`, with `.dirty` if files have changed. Set `SHEETFED_VERSION` to choose it. `npm run pack` replaces only the packages in `dist/`.
+
+Making the package twice from the same files gave identical bytes. Another version of npm could make other bytes.
 
 ## Make a release
 
+`make release` and `make tag` do the steps on your computer, like this:
+
 1. Complete the [release checklist](release-checklist.md).
-2. Merge the changes from `development` to `main` with a pull request. Use a merge commit, because the changelog is made from commit messages. The pull request runs every test on GitHub, and must pass before it can be merged. Pushes to `development` are not tested on GitHub, so run the tests locally before pushing. To test `development` on GitHub without a pull request, run the CI workflow by hand: `gh workflow run CI --ref development`.
-3. Tag the commit on `main`, then push the tag:
+2. On `development`, with no uncommitted changes, run `make release`. It adds a section for the release to the top of `CHANGELOG.md`, from the commits since the last release, shows it, and commits it as `chore: release <version>`. The version is today's next release candidate, such as `2026.12.5-rc.1`. Use `FINAL=1 make release` for today's release, such as `2026.12.5`, or `make release VERSION=<version>` to choose. To see the section first, without changing anything, run `make changelog`.
+3. Push `development`, and open a pull request to `main`:
 
    ```sh
-   git switch main && git pull
-   git tag 2026.12.01-rc1
-   git push origin 2026.12.01-rc1
+   git push origin development
+   gh pr create --base main --head development --title "Release 2026.12.5-rc.1"
    ```
 
-4. Wait for the release workflow. It checks the tag, builds the binary and runs every test. It then creates the release files from **the binary that passed the tests**, signs them and creates a draft release.
-5. Download the files from the draft, check them as above, and try the binary on a clean machine.
-6. Publish the draft on GitHub. Tags with a suffix, such as `-rc1`, are marked as pre-releases.
+   The pull request runs every test on GitHub, and must pass before it can be merged. Merge it with a merge commit. Pushes to `development` are not tested on GitHub, so run the tests locally first, with `make test` or `make check`.
+4. On `main`, run `make tag`. It pulls `main`, checks that no commit came after the release commit, tags the release that is at the top of `CHANGELOG.md`, and asks before pushing the tag. If a commit came after the release commit, its changes are not in the changelog: run `make release` again for a new version.
+5. Wait for the release workflow. It checks the tag, makes the package and runs every test, on the source and on the package installed from its file. It then creates the release files from **the package that passed the tests**, with the release's section of `CHANGELOG.md` as its notes, signs them and creates a draft release.
+6. Download the files from the draft, check them as above, and install the package on a clean machine.
+7. Publish the draft on GitHub. Tags with a suffix, such as `-rc.1`, are marked as pre-releases.
 
-Release tags cannot be moved or deleted. If something is wrong, delete the draft, fix the problem and use a new tag, such as `-rc2`.
+Release tags cannot be moved or deleted. If something is wrong, delete the draft, fix the problem and make a new release, such as `-rc.2`.
+
+## The changelog
+
+`CHANGELOG.md` has a section for each release, newest first. It lists every commit since the release before it, with a link, and starts with any breaking changes, from `!` or `BREAKING CHANGE:` in a commit. Merges and release commits are left out.
+
+- A release candidate, such as `2026.12.5-rc.2`, lists the commits since the last tag, such as `2026.12.5-rc.1`.
+- A release, such as `2026.12.5`, lists the commits since the last release that was not a candidate, so it rolls up its candidates.
+- The first release lists every commit.
+
+The commit messages are the changelog, so write them for the people who use Sheetfed.

@@ -1,17 +1,17 @@
 # 0012: Build, release and update through GitHub
 
-- **Status:** Accepted (GitHub, development-only Docker and release contents); Implemented (checks and release workflow). The release workflow has not run on GitHub yet
+- **Status:** Accepted (GitHub and development-only Docker); Implemented (checks and release workflow). The release workflow has not run on GitHub yet. The release contents are replaced by [decision 0031](0031-release-an-npm-package.md): an npm package, not a binary
 - **Date:** 2026-12-01
 
 ## Decision
 
 - Host the project in a public GitHub repository and do the work on `development`. `main` is protected. Changes need a pull request and passing checks.
-- Checks run on pull requests to `main`, when started by hand, and for release tags. Pushes to `development` are tested locally, not on GitHub, so that GitHub only runs the checks when a release is being prepared. They test the source and binary on both browsers, in a Debian container, as an unprivileged user with Chromium's sandbox on.
+- Checks run on pull requests to `main`, when started by hand, and for release tags. Pushes to `development` are tested locally, not on GitHub, so that GitHub only runs the checks when a release is being prepared. They test the source and the package on both browsers, in a Debian container, as an unprivileged user with Chromium's sandbox on.
 - GitHub actions are fixed to a full commit, and checks can only read the repository.
-- A version tag on `main` starts the release workflow. It creates a **draft**, and a person checks and publishes it. Each release has the binary, changelog, SBOM, manifest, hashes, licences and signed build provenance. See [building and releasing](../releasing.md).
-- The release runs the normal checks, then takes the tested binary from the container. Nothing is rebuilt after testing.
+- A version tag on `main` starts the release workflow. It creates a **draft**, and a person checks and publishes it. Each release has the package, changelog, SBOM, manifest, hashes and signed build provenance. See [building and releasing](../releasing.md).
+- The release runs the normal checks, then takes the tested package from the container. Nothing is rebuilt after testing.
 - The build job can only read the repository. The job that signs the files and creates the draft does not check out or run project code.
-- Releases are binaries and source code. There is no npm package. Chromium is not included, and each release lists the browser versions it was tested with.
+- Releases are an npm package and source code ([decision 0031](0031-release-an-npm-package.md)). Chromium, the DocBook tools and fonts are not included, and each release lists the browser versions it was tested with.
 - **Proposed:** update Chromium separately from the publisher. Test each update and compare sample PDFs, without delaying security fixes.
 
 ## Consequences

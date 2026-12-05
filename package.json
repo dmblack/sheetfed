@@ -1,8 +1,20 @@
 {
   "name": "sheetfed",
+  "version": "0.0.0-development",
+  "description": "Publishes DocBook and HTML documents to checked PDFs, with the tools and fonts the caller supplies.",
   "license": "MIT",
   "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dmblack/sheetfed.git"
+  },
   "type": "module",
+  "files": [
+    "src/",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md"
+  ],
   "exports": {
     ".": "./src/publish.js",
     "./chromium": "./src/chromium.js",
@@ -17,9 +29,6 @@
   },
   "scripts": {
     "test": "node --test",
-    "build": "sh ci/build.sh"
-  },
-  "devDependencies": {
-    "esbuild": "0.28.2"
+    "pack": "sh ci/pack.sh"
   }
 }

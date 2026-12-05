@@ -1,10 +1,11 @@
-// Creates the release files in release/ from a binary that has already been tested.
-// Usage: node ci/release/package.js <version> <folder with the tested dist files> <build-info.json> <test log>
+// Creates the release files in release/ from an npm package that has already been tested.
+// Usage: node ci/release/package.js <version> <folder with the tested package> <build-info.json> <test log>
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { extractSection } from './changelog.js'
 
 const [version, dist, infoFile, logFile] = process.argv.slice(2)
 assert.match(version ?? '', /^[A-Za-z0-9._-]+$/, 'The version is not valid.')
@@ -13,92 +14,110 @@ const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest(
 const git = (...args) => execFileSync('git', args, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()
 const writeJson = (name, value) => writeFileSync(join('release', name), `${JSON.stringify(value, null, 2)}\n`)
 
-// ci/test.sh prints the binary's hash only after every test has passed.
-const binaryHash = sha256(join(dist, 'sheetfed'))
-const tested = /^([0-9a-f]{64}) {2}dist\/sheetfed$/m.exec(readFileSync(logFile, 'utf8'))?.[1]
-assert.equal(tested, binaryHash, 'This is not the binary that passed the tests.')
+// ci/test.sh prints the package's hash only after every test has passed.
+const name = `sheetfed-${version}.tgz`
+const packageHash = sha256(join(dist, name))
+const tested = new RegExp(`^([0-9a-f]{64}) {2}dist/${name.replace(/[.]/g, "\\.")}$`, 'm').exec(readFileSync(logFile, 'utf8'))?.[1]
+assert.equal(tested, packageHash, 'This is not the package that passed the tests.')
+const packaged = JSON.parse(execFileSync('tar', ['-xzOf', join(dist, name), 'package/package.json']).toString())
+assert.equal(packaged.version, version, 'The package does not have the release\'s version.')
+// make release adds the release's section to CHANGELOG.md before it is tagged.
+const section = extractSection(version)
+assert.ok(section !== null, `CHANGELOG.md has no section for ${version}. Run make release first.`)
 
-const binary = `sheetfed-${version}-${info.platform}`
 mkdirSync('release') // Stops if the folder exists, so old files cannot be included.
-copyFileSync(join(dist, 'sheetfed'), join('release', binary))
-copyFileSync(join(dist, 'LICENSE'), join('release', 'LICENSE'))
-copyFileSync(join(dist, 'LICENSE-node.txt'), join('release', 'LICENSE-node.txt'))
-writeFileSync(join('release', 'CHANGELOG.md'), makeChangelog())
+copyFileSync(join(dist, name), join('release', name))
+writeFileSync(join('release', 'CHANGELOG.md'), `# Sheetfed ${version}\n\n${section}\n`)
 writeJson('sbom.cdx.json', makeSbom())
 
-const { nodeComponents, ...details } = info
 const files = readdirSync('release').sort().map((name) => {
   const path = join('release', name)
   return { name, size: readFileSync(path).length, sha256: sha256(path) }
 })
-writeJson('manifest.json', { version, commit: git('rev-parse', 'HEAD'), ...details, files })
+writeJson('manifest.json', { version, commit: git('rev-parse', 'HEAD'), ...info, files })
 const sums = readdirSync('release').sort().map((name) => `${sha256(join('release', name))}  ${name}\n`).join('')
 writeFileSync(join('release', 'SHA256SUMS'), sums)
 process.stdout.write(sums)
 
-// A release candidate lists changes since the last tag. Other releases list changes since the last one
-// that was not a candidate.
-function makeChangelog() {
-  const skip = /-rc\d*$/.test(version) ? [] : ['--exclude', '*-rc*']
-  let previous = null
-  try {
-    previous = git('describe', '--tags', '--abbrev=0', '--match', '20[0-9][0-9].*', ...skip, 'HEAD^')
-  } catch { /* This is the first release. */ }
-
-  const groups = { 'Breaking changes': [], Added: [], Fixed: [], 'Other changes': [] }
-  const log = git('log', '--no-merges', '--format=%h%x1f%s%x1f%b%x1e', previous ? `${previous}..HEAD` : 'HEAD')
-  for (const entry of log.split('\x1e').map((text) => text.trim()).filter(Boolean)) {
-    const [hash, subject, body = ''] = entry.split('\x1f')
-    const [, type, isBreaking, text] = /^(\w+)(?:\([^)]*\))?(!)?: (.+)$/.exec(subject) ?? [null, '', '', subject]
-    const note = /^BREAKING CHANGE: ([^]+?)(?:\n\n|$(?![^]))/m.exec(body)?.[1].replace(/\s+/g, ' ')
-    groups[{ feat: 'Added', fix: 'Fixed' }[type] ?? 'Other changes'].push(`- ${text} (${hash})`)
-    if (isBreaking || note) groups['Breaking changes'].push(`- ${note ?? text} (${hash})`)
-  }
-  const sections = Object.entries(groups).filter(([, items]) => items.length)
-    .map(([title, items]) => `## ${title}\n\n${items.join('\n')}\n`)
-  const intro = previous ? `Changes since ${previous}.` : 'This is the first release.'
-  return [`# Sheetfed ${version}\n`, `${intro}\n`, ...sections].join('\n')
-}
-
-// CycloneDX. The binary contains Sheetfed, Node and the components that Node reports.
+// CycloneDX. Sheetfed's whole surface: the package and every file in it; Node, which runs it; the tools, browsers
+// and fonts that the caller supplies, which are not included, at the versions that the release was tested with; and
+// what made and tested the package, which is not part of it.
 function makeSbom() {
-  const interfaces = ['node', 'modules', 'napi'] // Node is listed separately. The others are not components.
-  const data = ['cldr', 'tz', 'unicode']
-  const components = Object.entries(info.nodeComponents)
-    .filter(([name]) => !interfaces.includes(name))
-    .map(([name, number]) => ({
-      type: data.includes(name) ? 'data' : 'library', 'bom-ref': `node:${name}@${number}`, name, version: number
-    }))
-  const node = `pkg:generic/node@${info.node.version}`
-  const esbuild = `pkg:npm/esbuild@${info.esbuild}`
+  const purl = `pkg:github/dmblack/sheetfed@${version}`
+  const commit = git('rev-parse', 'HEAD')
+  const property = (name, value) => ({ name: `sheetfed:${name}`, value })
+  const files = packageFiles().map(({ path, hash }) => ({
+    type: 'file', 'bom-ref': `file:${path}`, name: path, hashes: [{ alg: 'SHA-256', content: hash }]
+  }))
+  const debian = (name, scope, description, use) => {
+    const number = info.testedWith[name]
+    assert.ok(number, `build-info.json has no version for ${name}.`)
+    const ref = `pkg:deb/debian/${name}@${encodeURIComponent(number)}?distro=debian-13`
+    return { type: 'application', 'bom-ref': ref, name, version: number, purl: ref, scope, description,
+      properties: [property('included', 'false'), property('use', use)] }
+  }
+  const supplied = [
+    debian('chromium', 'optional', 'Browser for HTML documents, supplied by the caller', 'html'),
+    debian('chromium-headless-shell', 'optional', 'Browser for HTML documents, supplied by the caller', 'html'),
+    debian('default-jre-headless', 'optional', `Java for the DocBook tools, supplied by the caller: ${info.java}`, 'docbook'),
+    debian('libsaxonhe-java', 'optional', 'Saxon HE, the XSLT processor for DocBook, supplied by the caller', 'docbook'),
+    debian('jing', 'optional', 'Jing, which validates DocBook, supplied by the caller', 'docbook'),
+    debian('fop', 'optional', 'Apache FOP, which lays out and prints DocBook, supplied by the caller', 'docbook'),
+    debian('docbook-xsl-ns', 'optional', 'The DocBook XSL stylesheets, supplied by the caller', 'docbook'),
+    debian('docbook5-xml', 'optional', 'The DocBook 5 schema, supplied by the caller', 'docbook'),
+    debian('fonts-liberation', 'optional', "Fonts of Sheetfed's default DocBook house style, supplied by the caller", 'docbook'),
+    debian('fonts-dejavu-core', 'optional', "Symbol fonts of Sheetfed's default DocBook house style, supplied by the caller", 'docbook'),
+    debian('fonts-dejavu-extra', 'optional', "Symbol fonts of Sheetfed's default DocBook house style, supplied by the caller", 'docbook')
+  ]
+  const tested = [
+    debian('fonts-freefont-ttf', 'excluded', 'Fonts used only by the tests', 'test'),
+    debian('poppler-utils', 'excluded', 'Poppler, used only by the tests to read PDFs', 'test'),
+    { type: 'application', 'bom-ref': `pkg:npm/npm@${info.npm}`, name: 'npm', version: info.npm, purl: `pkg:npm/npm@${info.npm}`,
+      scope: 'excluded', description: 'Made the package', properties: [property('included', 'false'), property('use', 'build')] }
+  ]
+  const node = {
+    type: 'platform', 'bom-ref': 'node', name: 'node', version: '>=26', scope: 'required',
+    description: `Runs Sheetfed. Not included. Tested with Node ${info.node}.`,
+    properties: [property('included', 'false'), property('tested', info.node)]
+  }
   return {
     bomFormat: 'CycloneDX',
     specVersion: '1.6',
+    serialNumber: `urn:uuid:${uuidFrom(packageHash)}`,
     version: 1,
     metadata: {
       component: {
-        type: 'application',
-        'bom-ref': 'sheetfed',
+        type: 'library',
+        'bom-ref': purl,
         name: 'sheetfed',
         version,
-        hashes: [{ alg: 'SHA-256', content: binaryHash }],
-        licenses: [{ license: { id: 'MIT' } }]
+        purl,
+        description: 'Publishes DocBook and HTML documents to checked PDFs. It has no npm dependencies.',
+        hashes: [{ alg: 'SHA-256', content: packageHash }],
+        licenses: [{ license: { id: 'MIT' } }],
+        externalReferences: [{ type: 'vcs', url: `https://github.com/dmblack/sheetfed/tree/${commit}` }],
+        components: files
       }
     },
-    components: [
-      {
-        type: 'platform', 'bom-ref': node, name: 'node', version: info.node.version, purl: node,
-        licenses: [{ license: { name: 'Node.js and its components: see LICENSE-node.txt' } }]
-      },
-      ...components,
-      {
-        type: 'application', 'bom-ref': esbuild, name: 'esbuild', version: info.esbuild, purl: esbuild,
-        scope: 'excluded', description: 'Only used for the build', licenses: [{ license: { id: 'MIT' } }]
-      }
-    ],
+    components: [node, ...supplied, ...tested],
     dependencies: [
-      { ref: 'sheetfed', dependsOn: [node] },
-      { ref: node, dependsOn: components.map((component) => component['bom-ref']) }
+      { ref: purl, dependsOn: [node, ...supplied].map((component) => component['bom-ref']) },
+      ...[node, ...supplied, ...tested].map((component) => ({ ref: component['bom-ref'], dependsOn: [] }))
     ]
   }
+}
+
+// Each file in the package, by its path inside it, with its SHA-256 hash.
+function packageFiles() {
+  const paths = execFileSync('tar', ['-tzf', join(dist, name)]).toString().split('\n').filter((path) => path && !path.endsWith('/'))
+  return paths.sort().map((path) => ({
+    path: path.replace(/^package\//, ''),
+    hash: createHash('sha256').update(execFileSync('tar', ['-xzOf', join(dist, name), path], { maxBuffer: 64 * 1024 * 1024 })).digest('hex')
+  }))
+}
+
+// A version 4 style UUID made from a hash, so the same package always has the same SBOM.
+function uuidFrom(hash) {
+  const hex = `${hash.slice(0, 12)}4${hash.slice(13, 16)}${((parseInt(hash[16], 16) & 3) | 8).toString(16)}${hash.slice(17, 32)}`
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
 }

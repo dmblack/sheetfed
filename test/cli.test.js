@@ -1,4 +1,4 @@
-// Tests the real command. Set SHEETFED to a compiled binary to test that instead of the source.
+// Tests the real command. Set SHEETFED to an installed command, such as node_modules/.bin/sheetfed, to test that instead of the source.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
