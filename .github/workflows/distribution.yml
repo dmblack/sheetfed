@@ -106,9 +106,9 @@ jobs:
           $env:FOP_TOOLS = "$env:DIST\tools\tools.json"
           & "$env:DIST\node\node.exe" --test --test-timeout=120000 test/docbook.test.js test/tools.test.js test/fo.test.js test/visible.test.js
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      # The HTML route on Windows has never been tested, so its result is shown but does not fail the run yet.
+      # The HTML route uses the runner's Chrome, because a distribution has no browser. The tests that stop
+      # Sheetfed with a signal, or limit a file's size with bash, are skipped on Windows.
       - name: Run every test, with the runner's Chrome for HTML
-        continue-on-error: true
         run: |
           $env:FOP_TOOLS = "$env:DIST\tools\tools.json"
           $env:BROWSER = 'C:\Program Files\Google\Chrome\Application\chrome.exe'

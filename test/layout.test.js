@@ -69,7 +69,9 @@ function findProblems(pdf, expected) {
   const problems = {
     missing: expected.filter((text) => !seen.includes(text)),
     repeated: seen.filter((text, index) => seen.indexOf(text) !== index),
-    hidden: ink.filter((item) => item.ink < usual * 0.6).map(({ text }) => text),
+    // Covered text has almost no ink. Words of thin characters, such as 1 and 7, can have about half as much in
+    // some fonts, such as those of Windows.
+    hidden: ink.filter((item) => item.ink < usual * 0.4).map(({ text }) => text),
     outside: [],
     overlapping: []
   }
