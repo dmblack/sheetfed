@@ -68,15 +68,17 @@ The tools are given in a JSON file. [ci/tools.json](ci/tools.json) has the paths
 
 ### Where each part is printed
 
-`--layout <file>`, or `publishWithLayout(job, options)` in the library, also gives where each part of the document with an `xml:id` is printed, so that a program can find the part at a point on a page. See [decision 0029](docs/decisions/0029-where-each-part-is-printed.md).
+`--layout <file>`, or `publishWithLayout(job, options)` in the library, also gives where each part of the document with an `xml:id` is printed, so that a program can find the part at a point on a page. `--intermediate <file>`, or `intermediate` in the library, gives the pages as FOP laid them out, in FOP's own [intermediate format](https://xmlgraphics.apache.org/fop/2.10/intermediate.html), so that a program can draw them without reading the PDF. See [decision 0029](docs/decisions/0029-where-each-part-is-printed.md).
 
 ```js
-const { pdf, layout } = await publishWithLayout(job, options)
-// layout.pages:   [{ page: 1, width: 595.28, height: 841.89, marking: null }]
-// layout.regions: [{ id: 'ac-2', page: 14, x: 56.7, y: 92.1, width: 481.9, height: 310.4, lines: [{ x, y, width, height }] }]
+const { pdf, layout, intermediate } = await publishWithLayout(job, options)
+// layout.pages:     [{ page: 1, width: 595.28, height: 841.89, marking: null }]
+// layout.regions:   [{ id: 'ac-2', page: 14, x: 56.7, y: 92.1, width: 481.9, height: 310.4, lines: [{ x, y, width, height }] }]
+// layout.structure: { '14': 'ac-2' }, the part of each foi:struct-ref in intermediate
+// intermediate:     FOP's XML bytes, unchanged
 ```
 
-Lengths are in points, from the top left of the page, and pages are numbered from 1. Each id has a region on each page that it is printed on, covering its lines and those of the parts inside it. Text in headers and footers, and text without an id around it, has no region. Sheetfed matches every character of FOP's laid-out pages to the finished PDF, and refuses the job if they differ.
+Lengths are in points, from the top left of the page, and pages are numbered from 1. Each id has a region on each page that it is printed on, covering its lines and those of the parts inside it. Text in headers and footers, and text without an id around it, has no region. Sheetfed matches every character of FOP's laid-out pages to the finished PDF, and refuses the job if they differ. The intermediate format has no dates, so the same job gives the same bytes.
 
 ## Running and stopping
 

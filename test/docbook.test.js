@@ -232,9 +232,16 @@ test('the layout gives where each part with an id is printed, on each page', asy
     <para xml:id="p2">Before <phrase xml:id="ph1">picked</phrase> after.</para>
     <informaltable><tgroup cols="2"><tbody><row><entry xml:id="c1"><para>same</para></entry><entry xml:id="c2"><para>same</para></entry></row></tbody></tgroup></informaltable>
     </section>`).replace('<article ', '<article xml:id="doc" '), { markings: { classification: 'OFFICIAL' } })
-  const { pdf, layout } = await publishWithLayout(input, { fop: tools, root, policies: [] })
+  const { pdf, layout, intermediate } = await publishWithLayout(input, { fop: tools, root, policies: [] })
   const count = pages(pdf).length
   assert.ok(count >= 2)
+  // FOP's intermediate format has the same pages, and the structure map gives each piece of text its part.
+  const laidOut = intermediate.toString('utf8')
+  assert.match(laidOut, /^<\?xml[^>]*\?><document xmlns="http:\/\/xmlgraphics\.apache\.org\/fop\/intermediate"/)
+  assert.equal(laidOut.match(/<page /g).length, count)
+  const owner = (text) => layout.structure[new RegExp(`<text [^>]*foi:struct-ref="([^"]*)"[^>]*>[^<]*\\b${text}\\b`).exec(laidOut)[1]]
+  assert.deepEqual([owner('picked'), owner('Before'), owner('word0')], ['ph1', 'p2', 'p1'])
+  assert.ok(Object.values(layout.structure).every((id) => ['doc', 's1', 'p1', 'p2', 'ph1', 'c1', 'c2'].includes(id)))
   assert.equal(layout.pages.length, count)
   assert.deepEqual({ ...layout.pages[0], width: Math.round(layout.pages[0].width), height: Math.round(layout.pages[0].height) }, { page: 1, width: 595, height: 842, marking: null })
   const of = (id) => layout.regions.filter((region) => region.id === id)

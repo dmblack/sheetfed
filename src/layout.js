@@ -24,9 +24,11 @@ import { readXml } from './fo.js'
  * parents       Map from each id in the document, including those Sheetfed added, to the nearest id around it.
  * components    The ids of the parts of the document that start new page sequences.
  *
- * Returns { regions, problems }. regions is [{ id, page, x, y, width, height, lines: [{ x, y, width, height }] }],
- * in points from the top left of the page, with pages numbered from 1. Text in headers and footers, and text
- * without an id around it, has no region. This is a guard rail, not a guarantee.
+ * Returns { regions, structure, problems }. regions is [{ id, page, x, y, width, height, lines: [{ x, y, width,
+ * height }] }], in points from the top left of the page, with pages numbered from 1. Text in headers and footers,
+ * and text without an id around it, has no region. structure is { [place]: id }: for each place in FOP's structure
+ * that text or an image in FOP's laid-out pages refers to with foi:struct-ref, the nearest of the document's ids
+ * around it. This is a guard rail, not a guarantee.
  */
 export function readRegions({ fo, intermediate, printed, ids, parents, components }) {
   const flows = readFlows(fo, parents, components)
@@ -93,7 +95,12 @@ export function readRegions({ fo, intermediate, printed, ids, parents, component
     const all = lines.reduce((one, two) => [Math.min(one[0], two[0]), Math.min(one[1], two[1]), Math.max(one[2], two[2]), Math.max(one[3], two[3])])
     return { id, page: page + 1, ...area(all), lines: lines.map(area) }
   })
-  return { regions, problems }
+  const structure = {}
+  for (const [place, nearest] of owners) {
+    const [id] = nearest ? idsAround(nearest) : []
+    if (id !== undefined) structure[place] = id
+  }
+  return { regions, structure, problems }
 }
 
 // The element tree of each fo:flow in the XSL-FO. Each element has the id of the nearest element around it with

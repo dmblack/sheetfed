@@ -17,6 +17,7 @@ Use - as the output to write the PDF to standard output. Messages go to standard
 
   --tools <file>        JSON with the paths of java, saxon, jing, fop, docbookXsl and docbookRng
   --layout <file>       DocBook: also write where each part with an xml:id is printed, as JSON
+  --intermediate <file> DocBook: also write the pages as FOP laid them out, in FOP's intermediate format (XML)
   --stylesheet <file>   DocBook: an XSL stylesheet that customises DocBook XSL. It is code that runs with your
                         access, so use only stylesheets you trust. Repeat to add more.
   --browser <path>      Chromium or chromium-headless-shell
@@ -52,6 +53,7 @@ function readArguments() {
         browser: { type: 'string' },
         tools: { type: 'string' },
         layout: { type: 'string' },
+        intermediate: { type: 'string' },
         stylesheet: { type: 'string', multiple: true, default: [] },
         file: { type: 'string', multiple: true, default: [] },
         finish: { type: 'string', multiple: true, default: [] },
@@ -160,9 +162,13 @@ async function main() {
   if (docbook && !values.tools) throw new UsageError(`${job.document} is DocBook, so --tools is required.\n\n${HELP}`)
   if (!docbook && !values.browser) throw new UsageError(`${job.document ?? 'The document'} is HTML, so --browser is required.\n\n${HELP}`)
   if (values.layout !== undefined && !docbook) throw new UsageError('--layout can only be used with a DocBook document.')
+  if (values.intermediate !== undefined && !docbook) throw new UsageError('--intermediate can only be used with a DocBook document.')
   if (values.stylesheet.length && !docbook) throw new UsageError('--stylesheet can only be used with a DocBook document.')
   if (values.layout !== undefined && (values.layout === '-' || resolve(values.layout) === resolve(output))) {
     throw new UsageError('--layout must be a file other than the output.')
+  }
+  if (values.intermediate !== undefined && (values.intermediate === '-' || [output, values.layout].some((other) => other !== undefined && resolve(other) === resolve(values.intermediate)))) {
+    throw new UsageError('--intermediate must be a file other than the output and the layout.')
   }
   const options = {
     fop: docbook ? await readTools(values.tools) : undefined,
@@ -177,10 +183,11 @@ async function main() {
     timeout: seconds * 1000,
     signal: stop.signal
   }
-  if (values.layout === undefined) return save(output, await publish(job, options))
-  const { pdf, layout } = await publishWithLayout(job, options)
+  if (values.layout === undefined && values.intermediate === undefined) return save(output, await publish(job, options))
+  const { pdf, layout, intermediate } = await publishWithLayout(job, options)
   await save(output, pdf)
-  await save(values.layout, Buffer.from(`${JSON.stringify(layout)}\n`))
+  if (values.layout !== undefined) await save(values.layout, Buffer.from(`${JSON.stringify(layout)}\n`))
+  if (values.intermediate !== undefined) await save(values.intermediate, intermediate)
 }
 
 main().catch((error) => {

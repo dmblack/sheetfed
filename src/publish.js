@@ -55,13 +55,20 @@ export async function publish(input, options) {
 
 /**
  * Publishes a DocBook document like publish, and also returns where each part of the document with an id is
- * printed, so that a program can find the part at a point on a page: { pdf, layout: { pages, regions } }.
+ * printed, so that a program can find the part at a point on a page, and the pages as FOP laid them out:
+ * { pdf, layout: { pages, regions, structure }, intermediate }.
  *
  * pages    [{ page, width, height, marking }], with pages numbered from 1 and sizes in points. marking is the
  *          name in markings.pages that the page is marked with, or null for the usual marking or none.
  * regions  [{ id, page, x, y, width, height, lines: [{ x, y, width, height }] }]: for each xml:id of the document,
  *          the box around its text on each page that has some, and the box around each of its lines there. They
  *          are in points from the top left of the page. A part that continues on another page has a region on each.
+ * structure      { [place]: id }: for each foi:struct-ref in intermediate, the nearest xml:id of the document around
+ *                the text or image that refers to it.
+ * intermediate   The bytes of FOP's intermediate format, as FOP wrote them: the pages that the PDF was made from,
+ *                with every piece of text, its font and position, and every border, rule and image. Its text is
+ *                checked against the finished PDF, character by character. Images are named by their paths in the
+ *                job. It has no dates, so the same job gives the same bytes.
  *
  * The layout is of the PDF before the finishers run. Only text is in a region, not borders, backgrounds or images,
  * and text that the stylesheets add, such as a list number, is in the region of the part it is printed in. If the
@@ -106,7 +113,7 @@ async function publishJob(input, { fop, browser, root, files, stylesheets = [], 
       return { name: typeof stylesheet === 'string' ? basename(stylesheet) : `stylesheet-${index + 1}`, bytes }
     }))
     const published = await untilStopped(signal, () => publishDocBook(job, { tools: fop, read, marks, signal, layout, stylesheets: supplied.map(({ bytes }) => bytes) }), 0)
-    laidOut = published.layout
+    laidOut = published.layout && { layout: published.layout, intermediate: published.intermediate }
     pdf = setFopFileId(job.target.date ? setFopDates(published.pdf, job.target.date) : published.pdf)
     const tools = `${published.tools.fop}; ${published.tools.saxon}; DocBook XSL ${published.tools.docbookXsl}; Java ${published.tools.java}`
     pdf = addMetadata(pdf, {
@@ -128,7 +135,7 @@ async function publishJob(input, { fop, browser, root, files, stylesheets = [], 
     pdf = Buffer.from(await untilStopped(signal, () => run(pdf, structuredClone(job), read, signal)))
     if (!pdf.subarray(0, 5).equals(Buffer.from('%PDF-'))) throw new Error(`Finisher "${name}" did not return a PDF.`)
   }
-  return layout ? { pdf, layout: laidOut } : { pdf }
+  return layout ? { pdf, ...laidOut } : { pdf }
 }
 
 const BOX = /^((top|bottom)-(left-corner|left|center|right|right-corner)|(left|right)-(top|middle|bottom))$/

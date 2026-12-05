@@ -118,7 +118,8 @@ export async function publishDocBook(job, { tools, read, marks, signal, layout =
     refuseAll('Apache FOP reported problems', [...fopProblems(laidOut), ...fopProblems(rendered)])
 
     const pdf = await readFile(file('document.pdf'))
-    const intermediate = await readFile(file('document.if'), 'utf8')
+    const laidOutBytes = await readFile(file('document.if'))
+    const intermediate = laidOutBytes.toString('utf8')
     const pages = readLaidOutPages(intermediate)
     // FOP reports an image that it cannot read, but every image must also be on the laid-out pages.
     const graphics = fo.match(/<fo:(?:external-graphic|instream-foreign-object)\b/g)?.length ?? 0
@@ -126,13 +127,14 @@ export async function publishDocBook(job, { tools, read, marks, signal, layout =
     refuseAll('Some images are missing from the finished PDF', placed === graphics ? [] : [`the XSL-FO has ${graphics} images, but FOP laid out ${placed}`])
     const { printed, markings } = checkPdf(pdf, { expected: readExpectedText(fo), pages, document, marks, page, numbers })
     if (!layout) return { pdf, tools: versions, hashes, images: [...document.images] }
-    const { regions, problems } = readRegions({ fo, intermediate, printed, ...document })
+    const { regions, structure, problems } = readRegions({ fo, intermediate, printed, ...document })
     refuseAll('The finished PDF does not match the pages that FOP laid out, so where each part is printed cannot be given', problems)
     return {
-      pdf, tools: versions, hashes, images: [...document.images],
+      pdf, tools: versions, hashes, images: [...document.images], intermediate: laidOutBytes,
       layout: {
         pages: printed.pages.map(({ width, height }, index) => ({ page: index + 1, width, height, marking: marks ? markings[index] || null : null })),
-        regions
+        regions,
+        structure
       }
     }
   } finally {

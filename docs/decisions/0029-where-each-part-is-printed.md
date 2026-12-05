@@ -1,6 +1,6 @@
 # 0029: Give where each part of a DocBook document is printed
 
-- **Status:** Accepted (regions for each part with an id, from FOP's one layout); Implemented (details)
+- **Status:** Accepted (regions for each part with an id, from FOP's one layout; FOP's own intermediate format for drawing the pages); Implemented (details)
 - **Date:** 2026-12-04
 
 ## Context
@@ -39,11 +39,24 @@ Sheetfed links each piece of printed text to the source in three steps, none of 
 
 Images are placed where FOP laid them out, and belong to their part in the same way.
 
+### FOP's laid-out pages
+
+`publishWithLayout` also returns `intermediate`: FOP's intermediate format, the pages that the PDF was made from, as FOP wrote them. The command line writes it with `--intermediate <file>`. It has every piece of text with its font, size, colour and glyph spacing, and every border, rule, clip, image, link and id. A program can draw the pages from it, such as an editor that shows each piece of text as an element it can select, without reading the PDF back.
+
+Sheetfed gives FOP's own documented format, unchanged, rather than a format of its own, so that callers use a format that FOP defines and that has the same pages as the PDF by construction. Its text is checked against the finished PDF, as in step 2. Images are named by their paths in the job, and it has no dates, so the same job gives the same bytes.
+
+The link from each piece of text and each image to its place in the structure, `foi:struct-ref`, is in a namespace that FOP calls internal. So that callers do not depend on it themselves, the layout also has `structure`: for each such place, the nearest of the document's ids around it.
+
+```json
+"structure": { "14": "ac-2", "15": "ac-2_smt.a" }
+```
+
 ## Evidence
 
 - On the NIST SP 800-53 catalog, all 1,424 of the document's ids had regions, 2,567 in all, across 385 pages. Every character on every page matched the PDF.
 - On a sample page, every word that Poppler found was inside a region, except for the header and footer.
 - The layout added about 1 second to a 17-second job.
+- With two landscape parts, the catalog's 409 pages gave a 10.6 MB intermediate file, about the size of the PDF, and 1.2 MB compressed. Two runs gave identical bytes. The structure map had 30,695 places, 523 kB of JSON.
 - The tests check regions across pages against Poppler's word boxes, that two cells with the same text get their own regions, that a PDF with two letters swapped is refused, and that images are in the layout.
 
 ## Limits
@@ -57,3 +70,4 @@ This is a guard rail, **not a guarantee**:
 - A stylesheet that moves text to another part of the XSL-FO, or prints it in another order, can give it to another part. The text check still finds missing and repeated text ([decision 0024](0024-check-the-finished-pdf.md)).
 - Regions are upright boxes. A table turned with `orient="land"` gives boxes around its turned lines.
 - HTML documents have no layout, because Chromium gives no structure that links its pages to the document.
+- The intermediate format is FOP's, so another version of FOP can change it. To draw it exactly, a program needs the same fonts, which it names by family, style and weight, and must apply FOP's glyph spacing. It is of the pages before the finishers run.
