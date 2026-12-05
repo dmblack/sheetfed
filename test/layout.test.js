@@ -26,7 +26,7 @@ const lines = (times) => repeat(times, () => `${word()}<br>`)
 const head = '<thead><tr><th>HEAD</th></tr></thead>'
 
 function readWords(pdf) {
-  const xml = execFileSync('pdftotext', ['-bbox', '-', '-'], { input: pdf, maxBuffer: 1e9 }).toString()
+  const xml = execFileSync('pdftotext', ['-eol', 'unix', '-bbox', '-', '-'], { input: pdf, maxBuffer: 1e9 }).toString()
   return xml.split('<page ').slice(1).map((page) => {
     const [, width, height] = /width="([\d.]+)" height="([\d.]+)"/.exec(page).map(Number)
     const pattern = /xMin="([-\d.]+)" yMin="([-\d.]+)" xMax="([-\d.]+)" yMax="([-\d.]+)">(K\d{4})</g

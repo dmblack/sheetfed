@@ -31,10 +31,10 @@ const refuses = (promise, reason) => assert.rejects(promise, (error) => {
 })
 const repeat = (times, make) => Array.from({ length: times }, (_, index) => make(index)).join('')
 const paragraphs = (times) => repeat(times, () => '<p>body</p>')
-const readPages = (pdf) => execFileSync('pdftotext', ['-layout', '-', '-'], { input: pdf, maxBuffer: 1e9 }).toString().split('\f').slice(0, -1)
+const readPages = (pdf) => execFileSync('pdftotext', ['-eol', 'unix', '-layout', '-', '-'], { input: pdf, maxBuffer: 1e9 }).toString().split('\f').slice(0, -1)
 
 function readWords(pdf) {
-  const xml = execFileSync('pdftotext', ['-bbox', '-', '-'], { input: pdf, maxBuffer: 1e9 }).toString()
+  const xml = execFileSync('pdftotext', ['-eol', 'unix', '-bbox', '-', '-'], { input: pdf, maxBuffer: 1e9 }).toString()
   return xml.split('<page ').slice(1).map((page) => ({
     height: Number(/height="([\d.]+)"/.exec(page)[1]),
     words: [...page.matchAll(/yMin="([-\d.]+)" xMax="[-\d.]+" yMax="([-\d.]+)">([^<]*)</g)]

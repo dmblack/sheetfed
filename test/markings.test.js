@@ -27,7 +27,7 @@ function print(css, body, job = {}, options = {}) {
     markings: { classification: 'MARKED' }, target: { type: 'pdf' }, ...job
   }, { browser: chromium(process.env.BROWSER), root, policies: [], ...options })
 }
-const readPages = (pdf) => execFileSync('pdftotext', ['-layout', '-', '-'], { input: pdf }).toString().split('\f').slice(0, -1)
+const readPages = (pdf) => execFileSync('pdftotext', ['-eol', 'unix', '-layout', '-', '-'], { input: pdf }).toString().split('\f').slice(0, -1)
 
 /** Counts red pixels in the top and bottom margins of every page. Text in a PDF can still be hidden. */
 function readRed(pdf) {
@@ -173,7 +173,7 @@ test('keeps long and tall markings away from the content', async () => {
   const long = 'W'.repeat(40)
   const input = { markings: { classification: long, handling: long } }
   const pdf = await print('', '<p>CONTENT</p>'.repeat(120), input)
-  const bbox = execFileSync('pdftotext', ['-bbox', '-', '-'], { input: pdf }).toString()
+  const bbox = execFileSync('pdftotext', ['-eol', 'unix', '-bbox', '-', '-'], { input: pdf }).toString()
   const words = [...bbox.matchAll(/yMin="([\d.]+)".*?yMax="([\d.]+)">(\w+)</g)].map(([, top, bottom, word]) => ({ top: +top, bottom: +bottom, word }))
   const content = words.filter(({ word }) => word === 'CONTENT')
   const marks = words.filter(({ word }) => /^W+$/.test(word))
@@ -189,7 +189,7 @@ test('keeps long and tall markings away from the content', async () => {
 
 test('centres markings in the top and bottom margins, away from the paper edge', async () => {
   const pdf = await print('', '<p>text</p>')
-  const bbox = execFileSync('pdftotext', ['-bbox', '-', '-'], { input: pdf }).toString()
+  const bbox = execFileSync('pdftotext', ['-eol', 'unix', '-bbox', '-', '-'], { input: pdf }).toString()
   const marks = [...bbox.matchAll(/yMin="([\d.]+)".*?yMax="([\d.]+)">MARKED</g)].map(([, top, bottom]) => (+top + +bottom) / 2)
   const margin = 20 / 25.4 * 72
   const height = 297 / 25.4 * 72

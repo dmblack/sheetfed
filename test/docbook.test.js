@@ -37,7 +37,7 @@ const style = (name, body) => {
   return join(root, name)
 }
 const run = (input, options = {}) => publish(input, { fop: tools, root, policies: [], ...options })
-const pages = (pdf) => execFileSync('pdftotext', ['-layout', '-', '-'], { input: pdf }).toString().split('\f').slice(0, -1)
+const pages = (pdf) => execFileSync('pdftotext', ['-eol', 'unix', '-layout', '-', '-'], { input: pdf }).toString().split('\f').slice(0, -1)
 const lines = (page) => page.split('\n').map((line) => line.trim()).filter(Boolean)
 
 test('a DocBook article is published with its markings, page numbers and footnotes', async () => {
@@ -223,7 +223,7 @@ test('invalid DocBook, broken links and settings for HTML are refused', async ()
 })
 
 // Each word that Poppler finds on each page: [{ page, word, x, y, width, height }], in points from the top left.
-const wordBoxes = (pdf) => execFileSync('pdftotext', ['-bbox', '-', '-'], { input: pdf }).toString().split('<page ').slice(1)
+const wordBoxes = (pdf) => execFileSync('pdftotext', ['-eol', 'unix', '-bbox', '-', '-'], { input: pdf }).toString().split('<page ').slice(1)
   .flatMap((page, index) => [...page.matchAll(/xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">([^<]*)</g)]
     .map(([, x0, y0, x1, y1, word]) => ({ page: index + 1, word, x: Number(x0), y: Number(y0), width: x1 - x0, height: y1 - y0 })))
 // Poppler's boxes are as high as the font's own, which differs a little from Sheetfed's line of glyphs.

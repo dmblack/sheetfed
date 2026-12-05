@@ -25,7 +25,7 @@ const job = (body, extra = {}, head) => {
   return { document: 'document.html', target: { type: 'pdf' }, ...extra }
 }
 const run = (input, options = {}) => publish(input, { browser, root, policies: [], ...options })
-const pages = (pdf) => execFileSync('pdftotext', ['-layout', '-', '-'], { input: pdf }).toString().split('\f').slice(0, -1)
+const pages = (pdf) => execFileSync('pdftotext', ['-eol', 'unix', '-layout', '-', '-'], { input: pdf }).toString().split('\f').slice(0, -1)
 
 test('the environment policy only limits markings when it is on', () => {
   const check = (markings, env, strict) => environmentPolicy({ env, strict })({ markings })

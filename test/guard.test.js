@@ -153,7 +153,7 @@ for (const [sheets, expected] of pageRuleOrders) {
   test(`uses page rules in the order that Chromium prints them: ${sheets.join(' | ')}`, async () => {
     const body = (content) => `${sheets.map((css) => `<style>${css}</style>`).join('')}${content}`
     const pdf = await check('', body('<p style="margin: 0">START</p>'), { page: undefined })
-    const top = Number(/yMin="([\d.]+)"[^>]*>START/.exec(execFileSync('pdftotext', ['-bbox', '-', '-'], { input: pdf }).toString())[1])
+    const top = Number(/yMin="([\d.]+)"[^>]*>START/.exec(execFileSync('pdftotext', ['-eol', 'unix', '-bbox', '-', '-'], { input: pdf }).toString())[1])
     assert.ok(Math.abs((top / 72) * 25.4 - expected) < 2, `${sheets.join(' | ')} printed ${top}`)
     // 110 mm only fits when the narrow margins are not used.
     const wide = check('', body('<p style="width: 110mm; white-space: nowrap">START<span style="float: right">END</span></p>'), { page: undefined })
@@ -175,7 +175,7 @@ test('the job replaces general page settings, but not those for first or named p
   const pdf = await check(css, '<div>FIRST</div><div class="wide">WIDE</div><div>LAST</div>', {
     page: { size: 'A4', margins: '30mm', border: '1px solid red' }
   })
-  const pages = execFileSync('pdftotext', ['-bbox', '-', '-'], { input: pdf }).toString().split('<page ').slice(1).map((page) => {
+  const pages = execFileSync('pdftotext', ['-eol', 'unix', '-bbox', '-', '-'], { input: pdf }).toString().split('<page ').slice(1).map((page) => {
     const [, width, height] = /width="([\d.]+)" height="([\d.]+)"/.exec(page)
     const [, left, top] = /xMin="([\d.]+)" yMin="([\d.]+)"/.exec(page.slice(page.indexOf('<word')))
     return [width, height, left, top].map((value) => Math.round((value / 72) * 25.4))
@@ -203,7 +203,7 @@ test('uses page settings from the document, the job and Chromium\'s default', as
 test('does not change the size of the text that is printed', async () => {
   const height = (pdf) => {
     const [, top, bottom] = /yMin="([\d.]+)" xMax="[\d.]+" yMax="([\d.]+)">SAMPLE</.exec(
-      execFileSync('pdftotext', ['-bbox', '-', '-'], { input: pdf }).toString())
+      execFileSync('pdftotext', ['-eol', 'unix', '-bbox', '-', '-'], { input: pdf }).toString())
     return bottom - top
   }
   const alone = height(await check('', '<p>SAMPLE</p>'))
