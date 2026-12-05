@@ -274,16 +274,17 @@ for (const [name, [body, reason]] of Object.entries(badNotes)) {
 
 // ---- Missing characters ----
 
-const GLYPH = '\u{13000}' // An Egyptian hieroglyph that is not in the test fonts.
+// A noncharacter: Unicode will never assign it, so no font on any computer has it.
+const GLYPH = '\u{FDD0}'
 const missing = {
-  'text': ['', `<p>Symbol ${GLYPH} here</p>`, /U\+13000 "\u{13000}" in <p> "Symbol \u{13000} here" \(font-family: serif\)/u],
+  'text': ['', `<p>Symbol ${GLYPH} here</p>`, /U\+FDD0 "\u{FDD0}" in <p> "Symbol \u{FDD0} here" \(font-family: serif\)/u],
   'private characters': ['', '<p>ab</p>', /U\+E123/],
-  'text added by CSS': ['p::after { content: "\\13000" }', '<p>text</p>', /U\+13000 .* in <p>::after/],
-  'a page header': ['@page { @top-left { content: "\\13000" } }', '<p>text</p>', /U\+13000 .* in @top-left/],
-  'SVG text': ['', `<svg><text x="9" y="20">${GLYPH}</text></svg>`, /U\+13000 .* in <text>/],
-  'shadow DOM': ['', `<div><template shadowrootmode="open"><p>${GLYPH}</p></template></div>`, /U\+13000 .* in <p>/],
-  'faint text': ['p { opacity: 0.5 }', `<p>${GLYPH}</p>`, /U\+13000/],
-  'a footnote': ['', `<p>a<span data-sheetfed-footnote>b ${GLYPH}</span></p>`, /U\+13000/]
+  'text added by CSS': ['p::after { content: "\\FDD0" }', '<p>text</p>', /U\+FDD0 .* in <p>::after/],
+  'a page header': ['@page { @top-left { content: "\\FDD0" } }', '<p>text</p>', /U\+FDD0 .* in @top-left/],
+  'SVG text': ['', `<svg><text x="9" y="20">${GLYPH}</text></svg>`, /U\+FDD0 .* in <text>/],
+  'shadow DOM': ['', `<div><template shadowrootmode="open"><p>${GLYPH}</p></template></div>`, /U\+FDD0 .* in <p>/],
+  'faint text': ['p { opacity: 0.5 }', `<p>${GLYPH}</p>`, /U\+FDD0/],
+  'a footnote': ['', `<p>a<span data-sheetfed-footnote>b ${GLYPH}</span></p>`, /U\+FDD0/]
 }
 for (const [name, [css, body, reason]] of Object.entries(missing)) {
   test(`refuses missing characters in ${name}`, () => refuses(print(css, body), reason))
@@ -291,7 +292,7 @@ for (const [name, [css, body, reason]] of Object.entries(missing)) {
 
 test('names the page with a missing character and checks markings', async () => {
   await refuses(print('', `<p>one</p><p style="break-before: page">${GLYPH}</p>`), /\(page 2\)/)
-  await refuses(print('', '<p>text</p>', { markings: { classification: GLYPH } }), /U\+13000 .* in @(top|bottom)-center/)
+  await refuses(print('', '<p>text</p>', { markings: { classification: GLYPH } }), /U\+FDD0 .* in @(top|bottom)-center/)
 })
 
 test('allows accents, symbols and characters that cannot be seen', async () => {

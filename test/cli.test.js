@@ -28,7 +28,7 @@ function job(extra = {}) {
 }
 function start(args, env = {}) {
   const { STRICT_MARKINGS, CLASSIFICATION, DLM, SHEETFED_TOOLS, ...clean } = process.env
-  const child = spawn(command, [...prefix, ...args], { env: { ...clean, TMPDIR: temp, ...env } })
+  const child = spawn(command, [...prefix, ...args], { env: { ...clean, TMPDIR: temp, TMP: temp, TEMP: temp, ...env } })
   const out = []
   let err = ''
   child.stdout.on('data', (data) => out.push(data))

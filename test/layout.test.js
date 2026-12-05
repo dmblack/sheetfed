@@ -57,6 +57,9 @@ function readInk(pdf, pages) {
   })
 }
 
+// Each word's ink as a share of the usual word's, from the last check, to tell a thin font from covered text.
+let inkShares = {}
+
 function findProblems(pdf, expected) {
   const pages = readWords(pdf)
   const seen = pages.flatMap(({ words }) => words.map(({ text }) => text))
@@ -82,6 +85,7 @@ function findProblems(pdf, expected) {
       }
     })
   }
+  inkShares = Object.fromEntries(ink.map((item) => [item.text, Number((item.ink / usual).toFixed(2))]))
   return Object.fromEntries(Object.entries(problems).filter(([, found]) => found.length))
 }
 
@@ -137,7 +141,7 @@ const layouts = {
 for (const [name, make] of Object.entries(layouts)) {
   test(`keeps all the text in ${name}`, async () => {
     const { problems, pages } = await layOut(make)
-    assert.deepEqual(problems, {})
+    assert.deepEqual(problems, {}, `${JSON.stringify(problems)}${problems.hidden ? `, with ${problems.hidden.map((text) => `${text} at ${inkShares[text]}`).join(', ')} of the usual ink` : ''}`)
     assert.ok(pages > 1, 'This layout should cross a page break.')
   })
 }

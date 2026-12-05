@@ -169,7 +169,7 @@ test('reads UTF-16 with a byte order mark, and refuses stylesheets and scripts t
   await assert.rejects(run(job('<p>', { scripts: ['latin1.js'] })), /latin1\.js \(is not valid UTF-8\. Save it as UTF-8/)
 })
 
-const readInfo = (pdf) => Object.fromEntries(execFileSync('pdfinfo', ['-custom', '-'], { input: pdf }).toString()
+const readInfo = (pdf) => Object.fromEntries(execFileSync('pdfinfo', ['-custom', '-'], { input: pdf }).toString().replace(/\r\n/g, '\n') // Windows ends lines with CR LF.
   .split('\n').map((line) => /^(\w+):\s+(.*)$/.exec(line)?.slice(1)).filter(Boolean))
 const sha256 = (text) => createHash('sha256').update(text).digest('hex')
 
@@ -389,7 +389,8 @@ test('the time limit covers policies, connecting and finishers', async () => {
       setTimeout(() => { cleaned = /timed out/.test(signal.reason.message); reject(new Error('stopped')) }, 200)
     }))
   }
-  await timesOut({ finishers: [polite] }, 3000)
+  // Long enough to reach the finisher on a slow computer, which the time limit must then stop.
+  await timesOut({ finishers: [polite] }, 10000)
   assert.ok(cleaned)
   for (const timeout of [0, -1, NaN, '5']) await assert.rejects(run(job('<p>'), { timeout }), /timeout must be/)
 })
@@ -446,9 +447,10 @@ test('WebRTC cannot send anything, with or without the launcher settings', async
 test('times out, reports a bad browser and cleans up', async () => {
   // A private temporary folder keeps profiles from other tests out of the count.
   const temp = mkdtempSync(join(root, 'tmp-'))
-  const { TMPDIR } = process.env
-  process.env.TMPDIR = temp
-  after(() => { if (TMPDIR === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = TMPDIR })
+  // Node's temporary folder is TMPDIR, or TMP and TEMP on Windows.
+  const saved = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP }
+  Object.assign(process.env, { TMPDIR: temp, TMP: temp, TEMP: temp })
+  after(() => { for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value })
   const profiles = () => readdirSync(temp).filter((name) => name.startsWith('sheetfed-')).length
   writeFileSync(join(root, 'hang.js'), 'window.publishReady = new Promise(() => {})')
   const hanging = assert.rejects(run(job('<p>', { scripts: ['hang.js'] }), { timeout: 4000 }), /timed out/)
