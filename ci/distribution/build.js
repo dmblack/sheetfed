@@ -48,10 +48,20 @@ async function download(part) {
   for (const file of files) {
     const local = join(cache, 'parts', `${file.sha256}-${file.name ?? basename(new URL(file.url).pathname)}`)
     if (!existsSync(local)) {
-      console.error(`Downloading ${file.url}`)
-      const response = await fetch(file.url)
-      if (!response.ok) throw new Error(`Cannot download ${file.url}: ${response.status}`)
-      await pipeline(Readable.fromWeb(response.body), createWriteStream(`${local}.part`))
+      // Servers sometimes fail for a moment, as Maven Central once said 404 for a file that it has, so a failed
+      // download is tried twice more. The hash, not the server, decides whether the file is right.
+      for (let attempt = 1; ; attempt++) {
+        console.error(`Downloading ${file.url}${attempt > 1 ? ` (attempt ${attempt})` : ''}`)
+        try {
+          const response = await fetch(file.url)
+          if (!response.ok) throw new Error(`Cannot download ${file.url}: ${response.status}`)
+          await pipeline(Readable.fromWeb(response.body), createWriteStream(`${local}.part`))
+          break
+        } catch (error) {
+          if (attempt === 3) throw error
+          await new Promise((wait) => setTimeout(wait, attempt * 10_000))
+        }
+      }
       renameSync(`${local}.part`, local)
     }
     const hash = sha256(readFileSync(local))
