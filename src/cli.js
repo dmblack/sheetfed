@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 import { dirname, join, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { chromium } from './chromium.js'
-import { fop } from './fop.js'
+import { readToolsFile } from './fop.js'
 import { createMarkings, environmentPolicy, isDocBook, JobError, PolicyError, publish, publishWithLayout } from './publish.js'
 import { VERSION } from './version.js'
 
@@ -15,7 +15,8 @@ const HELP = `Usage: sheetfed <job.json> <output.pdf> --tools <tools.json> [opti
 
 Use - as the output to write the PDF to standard output. Messages go to standard error.
 
-  --tools <file>        JSON with the paths of java, saxon, jing, fop, docbookXsl, docbookRng and fonts
+  --tools <file>        JSON with the paths of java, saxon, jing, fop, docbookXsl, docbookRng and fonts;
+                        paths that start with ./ or ../ are relative to the file
   --layout <file>       DocBook: also write where each part with an xml:id is printed, as JSON
   --intermediate <file> DocBook: also write the pages as FOP laid them out, in FOP's intermediate format (XML)
   --glyphs <file>       DocBook: also write where each glyph of the intermediate format's text is printed, as JSON
@@ -114,16 +115,10 @@ function loadMarkings(file) {
 }
 
 async function readTools(file) {
-  let paths
   try {
-    paths = JSON.parse(await readFile(file, 'utf8'))
+    return await readToolsFile(file)
   } catch (error) {
-    throw new UsageError(`Cannot read tools ${file}: ${error.message}`)
-  }
-  try {
-    return fop(paths)
-  } catch (error) {
-    throw new UsageError(`${file}: ${error.message}`)
+    throw new UsageError(error.code === 'ENOENT' || error instanceof SyntaxError ? `Cannot read tools ${file}: ${error.message}` : `${file}: ${error.message}`)
   }
 }
 

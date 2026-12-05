@@ -49,12 +49,14 @@ Sheetfed checks a DocBook 5 document against the DocBook schema, turns it into X
 The tools are given in a JSON file. [ci/tools.json](ci/tools.json) has the paths of Debian's packages: `default-jre-headless docbook-xsl-ns docbook5-xml fop jing libsaxonhe-java`, and the fonts of the default house style, from `fonts-liberation fonts-dejavu-core fonts-dejavu-extra`.
 
 ```json
-{ "java": "/usr/bin/java", "saxon": "/usr/share/java/Saxon-HE.jar", "jing": "/usr/bin/jing", "fop": "/usr/bin/fop",
+{ "java": "/usr/bin/java", "saxon": "/usr/share/java/Saxon-HE.jar", "jing": "/usr/share/java/jing.jar", "fop": "/usr/share/java/fop.jar",
   "docbookXsl": "/usr/share/xml/docbook/stylesheet/docbook-xsl-ns",
   "docbookRng": "/usr/share/xml/docbook/schema/rng/5.0/docbook.rng",
   "fonts": [{ "family": "Liberation Serif", "path": "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf" },
             { "family": "Liberation Serif", "path": "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf", "weight": "bold" }] }
 ```
+
+`saxon`, `jing` and `fop` are jar files, which Sheetfed runs with `java`, so no shell scripts are needed. FOP's jar must be in the same folder as its libraries, as Debian's is. `jing` and `fop` can also be commands, such as Debian's `/usr/bin/jing` and `/usr/bin/fop`. A path that starts with `./` or `../` is relative to the tools file. In a program, `readToolsFile(file)` from `sheetfed/fop` reads such a file.
 
 `fonts` lists the TrueType and OpenType files that FOP may use, by family, `weight` (`normal`, `bold` or `100` to `900`) and `style` (`normal`, `italic` or `oblique`). FOP is given these and the job's `fonts`, and no others: it does not look for fonts on the computer. The default house style uses Liberation Serif, Sans and Mono, and DejaVu Sans for symbols, each in four styles. See [decision 0030](docs/decisions/0030-every-font-is-supplied.md).
 

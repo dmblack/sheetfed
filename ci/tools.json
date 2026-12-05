@@ -1,8 +1,8 @@
 {
   "java": "/usr/bin/java",
   "saxon": "/usr/share/java/Saxon-HE.jar",
-  "jing": "/usr/bin/jing",
-  "fop": "/usr/bin/fop",
+  "jing": "/usr/share/java/jing.jar",
+  "fop": "/usr/share/java/fop.jar",
   "docbookXsl": "/usr/share/xml/docbook/stylesheet/docbook-xsl-ns",
   "docbookRng": "/usr/share/xml/docbook/schema/rng/5.0/docbook.rng",
   "fonts": [

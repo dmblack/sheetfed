@@ -41,3 +41,4 @@ Do not rewrite the decision in an accepted record. Add a new record that replace
 | [0029](0029-where-each-part-is-printed.md) | Give where each part of a DocBook document is printed | Accepted (regions for each part with an id, from FOP's one layout); Implemented (details) |
 | [0030](0030-every-font-is-supplied.md) | Supply every font, and give the fonts, images and glyphs that the pages use | Accepted; Implemented (details) |
 | [0031](0031-release-an-npm-package.md) | Release an npm package, not a binary | Accepted; Implemented. The release workflow has not run on GitHub yet |
+| [0032](0032-self-contained-distributions.md) | Release self-contained distributions for Linux and Windows | Proposed. Jar tools, Java settings, line endings and relative tool paths are implemented |
