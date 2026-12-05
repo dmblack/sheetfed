@@ -12,15 +12,21 @@ import { join } from 'node:path'
  * fop         FOP command.
  * docbookXsl  Folder of the DocBook XSL stylesheets for DocBook 5, with fo/docbook.xsl inside.
  * docbookRng  DocBook 5 RELAX NG schema.
+ * fonts       The font files that FOP may use, besides the job's: a list of { family, path, weight, style }. weight
+ *             is normal, bold or 100 to 900, and style is normal, italic or oblique; both are normal if not given.
+ *             FOP is given these fonts and the job's, and no others: it does not look for fonts on the computer, so
+ *             a document that uses a font in neither list is refused.
  *
  * Returns the functions Sheetfed calls. Each runs one tool and returns its messages, or throws if it fails.
  */
-export function fop({ java = 'java', saxon, jing, fop: command, docbookXsl, docbookRng } = {}) {
+export function fop({ java = 'java', saxon, jing, fop: command, docbookXsl, docbookRng, fonts = [] } = {}) {
   for (const [name, value] of Object.entries({ saxon, jing, fop: command, docbookXsl, docbookRng })) {
     if (typeof value !== 'string' || !value) throw new Error(`The FOP tools need a path for ${name}.`)
   }
+  if (!Array.isArray(fonts)) throw new Error('The FOP tools\' fonts must be a list.')
   return {
     stylesheet: join(docbookXsl, 'fo', 'docbook.xsl'),
+    fonts: fonts.map((font, index) => fontFile(font, `fonts[${index}]`)),
     async versions(signal) {
       const saxonVersion = (await run(java, ['-cp', saxon, 'net.sf.saxon.Transform', '-t', '-?'], signal, { check: false })).output.match(/Saxon\S* \S+/)?.[0]
       const fopVersion = (await run(command, ['-version'], signal)).match(/FOP Version \S+/)?.[0]
@@ -41,6 +47,27 @@ export function fop({ java = 'java', saxon, jing, fop: command, docbookXsl, docb
     layout: (input, config, output, signal) => run(command, ['-c', config, '-fo', input, '-if', 'application/pdf', output], signal),
     render: (input, config, output, signal) => run(command, ['-c', config, '-ifin', input, '-pdf', output], signal)
   }
+}
+
+// Checks one of the tools' fonts and returns it with its weight and style as FOP names them.
+function fontFile(font, name) {
+  if (font === null || typeof font !== 'object' || Array.isArray(font)) throw new Error(`The FOP tools' ${name} must be an object.`)
+  const unknown = Object.keys(font).filter((key) => !['family', 'path', 'weight', 'style'].includes(key))
+  if (unknown.length) throw new Error(`The FOP tools' ${name} has unknown settings: ${unknown.join(', ')}.`)
+  for (const key of ['family', 'path']) {
+    if (typeof font[key] !== 'string' || !font[key].trim()) throw new Error(`The FOP tools' ${name} needs a ${key}.`)
+  }
+  const weight = fontWeight(font.weight)
+  const style = font.style ?? 'normal'
+  if (!weight) throw new Error(`The FOP tools' ${name}.weight must be normal, bold or 100 to 900.`)
+  if (!['normal', 'italic', 'oblique'].includes(style)) throw new Error(`The FOP tools' ${name}.style must be normal, italic or oblique.`)
+  return { family: font.family, path: font.path, weight, style }
+}
+
+// A font weight as FOP names it: 100 to 900, with normal as 400 and bold as 700. Returns undefined for others.
+export function fontWeight(value = 'normal') {
+  const weight = { normal: '400', bold: '700' }[value] ?? String(value)
+  return /^[1-9]00$/.test(weight) ? weight : undefined
 }
 
 // Runs a command and returns what it wrote, standard output then standard error. It stops the command if signal

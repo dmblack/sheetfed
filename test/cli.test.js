@@ -1,5 +1,6 @@
 // Tests the real command. Set SHEETFED to a compiled binary to test that instead of the source.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -69,15 +70,31 @@ test('a DocBook job needs --tools, and is published with them', { timeout: 90_00
   assert.equal(published.code, 0, published.err)
   assert.equal(published.out.subarray(0, 5).toString(), '%PDF-')
   assert.equal(existsSync(path('docbook.pdf')), false)
-  const laidOut = await run([path('docbook.json'), path('docbook.pdf'), '--tools', resolve(process.env.FOP_TOOLS), '--layout', path('layout.json'), '--intermediate', path('pages.if')])
+  const tools = ['--tools', resolve(process.env.FOP_TOOLS)]
+  const laidOut = await run([path('docbook.json'), path('docbook.pdf'), ...tools, '--layout', path('layout.json'), '--intermediate', path('pages.if'),
+    '--glyphs', path('glyphs.json'), '--resources', path('resources')])
   assert.equal(laidOut.code, 0, laidOut.err)
   const { pages, regions } = JSON.parse(readFileSync(path('layout.json'), 'utf8'))
-  assert.match(readFileSync(path('pages.if'), 'utf8'), /<document xmlns="http:\/\/xmlgraphics\.apache\.org\/fop\/intermediate"[^]*<page /)
+  const intermediate = readFileSync(path('pages.if'), 'utf8')
+  assert.match(intermediate, /<document xmlns="http:\/\/xmlgraphics\.apache\.org\/fop\/intermediate"[^]*<page /)
   assert.deepEqual([pages.length, pages[0].marking, regions], [1, null, []])
-  const same = await run([path('docbook.json'), path('docbook.pdf'), '--tools', resolve(process.env.FOP_TOOLS), '--layout', path('docbook.pdf')])
-  assert.deepEqual([same.code, same.err.trim()], [2, '--layout must be a file other than the output.'])
-  const sameAsLayout = await run([path('docbook.json'), path('docbook.pdf'), '--tools', resolve(process.env.FOP_TOOLS), '--layout', path('layout.json'), '--intermediate', path('layout.json')])
-  assert.deepEqual([sameAsLayout.code, sameAsLayout.err.trim()], [2, '--intermediate must be a file other than the output and the layout.'])
+  // A glyph for each character of each text of the intermediate format, and the fonts that the text is printed in.
+  const glyphs = JSON.parse(readFileSync(path('glyphs.json'), 'utf8')).pages
+  const texts = [...intermediate.matchAll(/<text [^>]*>([^<]*)<\/text>/g)].map(([, text]) => text)
+  assert.deepEqual(glyphs[0].map((text) => text.length), texts.map((text) => [...text].length))
+  const resources = JSON.parse(readFileSync(path('resources/resources.json'), 'utf8'))
+  assert.deepEqual(resources.images, [])
+  assert.ok(resources.fonts.some(({ id }) => id === 'Liberation Serif,normal,400'))
+  for (const font of resources.fonts) {
+    assert.equal(font.file, `fonts/${font.sha256}.ttf`)
+    assert.equal(createHash('sha256').update(readFileSync(path(`resources/${font.file}`))).digest('hex'), font.sha256)
+  }
+  const same = await run([path('docbook.json'), path('docbook.pdf'), ...tools, '--layout', path('docbook.pdf')])
+  assert.deepEqual([same.code, same.err.trim()], [2, '--layout must be a file of its own, not - or another output.'])
+  const sameAsLayout = await run([path('docbook.json'), path('docbook.pdf'), ...tools, '--layout', path('layout.json'), '--intermediate', path('layout.json')])
+  assert.deepEqual([sameAsLayout.code, sameAsLayout.err.trim()], [2, '--intermediate must be a file of its own, not - or another output.'])
+  const around = await run([path('docbook.json'), path('docbook.pdf'), ...tools, '--resources', path('')])
+  assert.deepEqual([around.code, around.err.trim()], [2, '--resources must be a folder of its own, not - or another output or a folder with one in it.'])
 })
 
 test('help and version go to standard output', async () => {

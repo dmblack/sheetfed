@@ -70,4 +70,4 @@ This is a guard rail, **not a guarantee**:
 - A stylesheet that moves text to another part of the XSL-FO, or prints it in another order, can give it to another part. The text check still finds missing and repeated text ([decision 0024](0024-check-the-finished-pdf.md)).
 - Regions are upright boxes. A table turned with `orient="land"` gives boxes around its turned lines.
 - HTML documents have no layout, because Chromium gives no structure that links its pages to the document.
-- The intermediate format is FOP's, so another version of FOP can change it. To draw it exactly, a program needs the same fonts, which it names by family, style and weight, and must apply FOP's glyph spacing. It is of the pages before the finishers run.
+- The intermediate format is FOP's, so another version of FOP can change it. To draw it exactly, a program needs the same fonts, which it names by family, style and weight, and must apply FOP's glyph spacing. `resources` gives those fonts, and `glyphs` where each glyph is printed ([decision 0030](0030-every-font-is-supplied.md)). It is of the pages before the finishers run.

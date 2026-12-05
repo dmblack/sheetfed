@@ -56,7 +56,7 @@ export async function publish(input, options) {
 /**
  * Publishes a DocBook document like publish, and also returns where each part of the document with an id is
  * printed, so that a program can find the part at a point on a page, and the pages as FOP laid them out:
- * { pdf, layout: { pages, regions, structure }, intermediate }.
+ * { pdf, layout: { pages, regions, structure }, intermediate, glyphs, resources }.
  *
  * pages    [{ page, width, height, marking }], with pages numbered from 1 and sizes in points. marking is the
  *          name in markings.pages that the page is marked with, or null for the usual marking or none.
@@ -69,6 +69,15 @@ export async function publish(input, options) {
  *                with every piece of text, its font and position, and every border, rule and image. Its text is
  *                checked against the finished PDF, character by character. Images are named by their paths in the
  *                job. It has no dates, so the same job gives the same bytes.
+ * glyphs         [[[[x, advance] or null]]]: for each page, for each <text> element of intermediate on that page, in
+ *                order, for each character of its text, where its glyph is printed in the PDF. x is where the glyph
+ *                starts and advance how far it goes, in millipoints, in the text element's own coordinates, as its
+ *                x attribute is. White space is null. A program can place each glyph without reading the font.
+ * resources      { fonts: [{ id, family, style, weight, name, sha256, bytes }], images: [{ id, mediaType, sha256,
+ *                bytes }] }: the files that the pages use. A font's id is how intermediate names it, by family,
+ *                style and weight, such as "Liberation Serif,italic,400", and name is its PostScript name, as the PDF
+ *                names it. An image's id is its path in the job, as intermediate names it. Each font is one that
+ *                was supplied, by the job or the tools, and is checked against the fonts in the PDF.
  *
  * The layout is of the PDF before the finishers run. Only text is in a region, not borders, backgrounds or images,
  * and text that the stylesheets add, such as a list number, is in the region of the part it is printed in. If the
@@ -113,7 +122,7 @@ async function publishJob(input, { fop, browser, root, files, stylesheets = [], 
       return { name: typeof stylesheet === 'string' ? basename(stylesheet) : `stylesheet-${index + 1}`, bytes }
     }))
     const published = await untilStopped(signal, () => publishDocBook(job, { tools: fop, read, marks, signal, layout, stylesheets: supplied.map(({ bytes }) => bytes) }), 0)
-    laidOut = published.layout && { layout: published.layout, intermediate: published.intermediate }
+    laidOut = published.layout && { layout: published.layout, intermediate: published.intermediate, glyphs: published.glyphs, resources: published.resources }
     pdf = setFopFileId(job.target.date ? setFopDates(published.pdf, job.target.date) : published.pdf)
     const tools = `${published.tools.fop}; ${published.tools.saxon}; DocBook XSL ${published.tools.docbookXsl}; Java ${published.tools.java}`
     pdf = addMetadata(pdf, {

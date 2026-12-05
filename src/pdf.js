@@ -452,16 +452,16 @@ export function readPdf(pdf) {
     return shapes
   }
 
-  // The space that each glyph takes up, in points: [{ character, box }], one for each glyph, spaces too. box is
-  // [left, bottom, right, top], across its advance and about one line high: from below the descenders to above the
-  // accents of most fonts.
+  // The space that each glyph takes up, in points: [{ character, box, start, end }], one for each glyph, spaces too.
+  // box is [left, bottom, right, top], across its advance and about one line high: from below the descenders to above
+  // the accents of most fonts. start is the glyph's origin on its baseline, [x, y], and end is where its advance ends.
   function readCells({ matrix, size, starts, advances }, characters) {
     return characters.map((character, index) => {
       const [left, right] = [starts[index], starts[index] + advances[index]]
       const corners = [[left, -0.25 * size], [right, -0.25 * size], [left, 0.95 * size], [right, 0.95 * size]].map(([x, y]) => apply(matrix, x, y))
       const xs = corners.map(([x]) => x)
       const ys = corners.map(([, y]) => y)
-      return { character, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] }
+      return { character, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], start: apply(matrix, left, 0), end: apply(matrix, right, 0) }
     })
   }
 

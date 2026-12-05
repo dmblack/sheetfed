@@ -4,9 +4,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { BASE_XSL } from './docbook/base.js'
-import { checkImage, IMAGE_PATH } from './docbook/images.js'
+import { postScriptName } from './docbook/fonts.js'
+import { checkImage, IMAGE_PATH, imageType } from './docbook/images.js'
 import { checkNames, INLINE, NAMES_XSL, readNames, readStyles, roleTemplates, stylesXsl } from './docbook/styles.js'
-import { addTurnedPageMasters, findBrokenReferences, readExpectedText, readLaidOutPages, readXml, removeLostDestinations, retargetReferences } from './fo.js'
+import { addTurnedPageMasters, decode, findBrokenReferences, readExpectedText, readLaidOutPages, readXml, removeLostDestinations, retargetReferences } from './fo.js'
+import { fontWeight } from './fop.js'
 import { JobError, refuseAll } from './job.js'
 import { readRegions } from './layout.js'
 import { readPdf } from './pdf.js'
@@ -28,7 +30,7 @@ const SIZES = {
 const UNITS = { pt: 1, pc: 12, in: 72, cm: 72 / 2.54, mm: 72 / 25.4, px: 0.75 }
 // The marking style properties that XSL-FO has with the same meaning.
 const MARKING_STYLE = new Set(['color', 'font-family', 'font-size', 'font-weight', 'font-style'])
-// Generic families are printed with fonts that FOP does not embed, so they use Sheetfed's default fonts.
+// Generic families are printed with fonts that FOP does not embed, so they are printed with Sheetfed's default fonts.
 const GENERIC = { serif: 'Liberation Serif', 'sans-serif': 'Liberation Sans', monospace: 'Liberation Mono' }
 
 /**
@@ -46,6 +48,7 @@ const GENERIC = { serif: 'Liberation Serif', 'sans-serif': 'Liberation Sans', mo
  */
 export async function publishDocBook(job, { tools, read, marks, signal, layout = false, stylesheets = [] }) {
   refuseHtmlSettings(job)
+  refuseFontNames(job.fonts)
   const styles = readStyles(job.styles)
   const hashes = new Map()
   const load = async (path) => {
@@ -67,8 +70,10 @@ export async function publishDocBook(job, { tools, read, marks, signal, layout =
     const source = file('document/document.xml')
     await writeFile(source, document.text)
     const unusable = []
+    const imageBytes = new Map()
     for (const path of document.images) {
       const bytes = await load(path)
+      imageBytes.set(path, bytes)
       unusable.push(...checkImage(path, bytes))
       await mkdir(dirname(file(`document/${path}`)), { recursive: true })
       await writeFile(file(`document/${path}`), bytes)
@@ -104,14 +109,26 @@ export async function publishDocBook(job, { tools, read, marks, signal, layout =
     if (end < 0) throw new Error('The DocBook stylesheets made no pages.')
     fo = `${fo.slice(0, end)}<fo:block id="${document.endId}"/>${fo.slice(end)}`
     refuseAll('Some page numbers or links refer to an id that is not in the document', findBrokenReferences(fo))
+    fo = replaceGenericFamilies(fo)
     await writeFile(file('document.fo'), fo)
 
+    // FOP is given the job's fonts and the tools' fonts, and no others, so that every font in the PDF is one that
+    // the caller chose. A job's font replaces a tools' font with the same family, weight and style.
     const fonts = []
     for (const [index, font] of (job.fonts ?? []).entries()) {
       const name = `font-${index}${/\.\w+$/.exec(font.source)?.[0] ?? ''}`
       await writeFile(file(name), await load(font.source))
-      fonts.push({ ...font, url: pathToFileURL(file(name)).href })
+      fonts.push({ family: font.family, weight: fontWeight(font.weight), style: font.style ?? 'normal', url: pathToFileURL(file(name)).href, file: file(name) })
     }
+    const own = new Set(fonts.map(fontId))
+    for (const font of tools.fonts ?? []) {
+      if (!own.has(fontId(font))) fonts.push({ ...font, url: pathToFileURL(font.path).href, file: font.path })
+    }
+    // FOP goes on to the next family in a list, without a warning, if it does not have a font, so every family
+    // that the XSL-FO names must be one of these. FOP compares families without case.
+    const families = new Set(fonts.map(({ family }) => family.toLowerCase()))
+    refuseAll('The XSL-FO names fonts that are not in the job\'s fonts or the tools\' fonts', [...namedFamilies(fo)]
+      .filter((family) => !families.has(family.toLowerCase())))
     await writeFile(file('fop.xconf'), fopConfig(fonts, `${pathToFileURL(file('document')).href}/`))
     const laidOut = await refuseFailure('Apache FOP', fopProblems, () => tools.layout(file('document.fo'), file('fop.xconf'), file('document.if'), signal))
     const rendered = await refuseFailure('Apache FOP', fopProblems, () => tools.render(file('document.if'), file('fop.xconf'), file('document.pdf'), signal))
@@ -125,12 +142,13 @@ export async function publishDocBook(job, { tools, read, marks, signal, layout =
     const graphics = fo.match(/<fo:(?:external-graphic|instream-foreign-object)\b/g)?.length ?? 0
     const placed = intermediate.match(/<(?:image|foreign-object)\b/g)?.length ?? 0
     refuseAll('Some images are missing from the finished PDF', placed === graphics ? [] : [`the XSL-FO has ${graphics} images, but FOP laid out ${placed}`])
-    const { printed, markings } = checkPdf(pdf, { expected: readExpectedText(fo), pages, document, marks, page, numbers })
+    const { printed, markings, embedded } = checkPdf(pdf, { expected: readExpectedText(fo), pages, document, marks, page, numbers })
     if (!layout) return { pdf, tools: versions, hashes, images: [...document.images] }
-    const { regions, structure, problems } = readRegions({ fo, intermediate, printed, ...document })
+    const { regions, structure, glyphs, fonts: usedFonts, images: usedImages, problems } = readRegions({ fo, intermediate, printed, ...document })
     refuseAll('The finished PDF does not match the pages that FOP laid out, so where each part is printed cannot be given', problems)
     return {
-      pdf, tools: versions, hashes, images: [...document.images], intermediate: laidOutBytes,
+      pdf, tools: versions, hashes, images: [...document.images], intermediate: laidOutBytes, glyphs,
+      resources: await readResources({ fonts, usedFonts, embedded, imageBytes, usedImages }),
       layout: {
         pages: printed.pages.map(({ width, height }, index) => ({ page: index + 1, width, height, marking: marks ? markings[index] || null : null })),
         regions,
@@ -140,6 +158,41 @@ export async function publishDocBook(job, { tools, read, marks, signal, layout =
   } finally {
     await rm(folder, { recursive: true, force: true })
   }
+}
+
+/**
+ * The files that FOP's laid-out pages use, so that a program can draw them without looking for fonts or images of its
+ * own: { fonts: [{ id, family, style, weight, name, sha256, bytes }], images: [{ id, mediaType, sha256, bytes }] }.
+ * A font's id is how FOP's laid-out pages name it, such as "Liberation Serif,italic,400", and its name is its
+ * PostScript name, as the PDF names it. An image's id is its path in the job, as the laid-out pages name it. The fonts
+ * are checked against the fonts in the PDF.
+ */
+async function readResources({ fonts, usedFonts, embedded, imageBytes, usedImages }) {
+  const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
+  const byId = new Map(fonts.map((font) => [fontId(font).toLowerCase(), font]))
+  const problems = []
+  const used = []
+  for (const id of usedFonts) {
+    const font = byId.get(id.toLowerCase())
+    if (!font) problems.push(`FOP printed text in ${id}, which is not one of the fonts it was given`)
+    else if (!used.includes(font)) used.push(font)
+  }
+  const resources = { fonts: [], images: [] }
+  for (const font of used) {
+    const bytes = await readFile(font.file)
+    const name = postScriptName(bytes)
+    resources.fonts.push({ id: fontId(font), family: font.family, style: font.style, weight: font.weight, name: name ?? null, sha256: digest(bytes), bytes })
+  }
+  const names = new Set(resources.fonts.map(({ name }) => name?.replace(/\s/g, '')))
+  for (const name of embedded) if (!names.has(name)) problems.push(`the PDF has the font ${name}, but FOP's laid-out pages do not use it`)
+  for (const { id, name } of resources.fonts) if (!name || !embedded.has(name.replace(/\s/g, ''))) problems.push(`FOP's laid-out pages use ${id}, but the PDF does not have it`)
+  refuseAll('The fonts in the finished PDF are not the fonts that FOP laid the pages out with', problems)
+  for (const id of usedImages) {
+    const bytes = imageBytes.get(id)
+    if (!bytes) throw new Error(`FOP's laid-out pages have an image that the document does not: ${id}`)
+    resources.images.push({ id, mediaType: imageType(bytes), sha256: digest(bytes), bytes })
+  }
+  return resources
 }
 
 // A tool that ran but failed, such as with an error in a style, refuses the job with its messages.
@@ -153,6 +206,35 @@ async function refuseFailure(tool, problems, run) {
     throw error
   }
 }
+
+// FOP names a font by its family, weight and style, so they must be ones that it has.
+function refuseFontNames(fonts = []) {
+  refuseAll('The job\'s fonts must be named as FOP names them', fonts.flatMap((font, index) => [
+    ...(fontWeight(font.weight) ? [] : [`fonts[${index}].weight must be normal, bold or 100 to 900, not ${font.weight}`]),
+    ...([undefined, 'normal', 'italic', 'oblique'].includes(font.style) ? [] : [`fonts[${index}].style must be normal, italic or oblique, not ${font.style}`])
+  ]))
+}
+
+// The font families in the value of a font-family property.
+const familiesIn = (value) => decode(value).split(',').map((item) => item.trim().replace(/^(["'])(.*)\1$/, '$2').trim()).filter(Boolean)
+
+// The font families that the XSL-FO names, in the order it names them.
+function namedFamilies(fo) {
+  return new Set([...fo.matchAll(/\sfont-family=(["'])(.*?)\1/g)].flatMap(([, , value]) => familiesIn(value)))
+}
+
+// FOP prints the generic families with its own fonts, which it does not embed, even when its configuration
+// substitutes others for them. So they are replaced in the XSL-FO with Sheetfed's default fonts.
+function replaceGenericFamilies(fo) {
+  return fo.replace(/(\sfont-family=)(["'])(.*?)\2/g, (all, start, quote, value) => {
+    const families = familiesIn(value)
+    if (!families.some((family) => GENERIC[family.toLowerCase()])) return all
+    return `${start}"${escape(families.map((family) => GENERIC[family.toLowerCase()] ?? family).join(','))}"`
+  })
+}
+
+// A font as FOP names it, such as "Liberation Serif,italic,700": its family, style and weight.
+const fontId = ({ family, style, weight }) => `${family},${style},${weight}`
 
 // Settings that only an HTML document can use.
 function refuseHtmlSettings(job) {
@@ -436,11 +518,8 @@ ${turned.length ? `  <!-- Each part that the job turns, and everything in it, is
 
 // base is the folder that the paths of images are in.
 function fopConfig(fonts, base) {
-  const weight = (value = 'normal') => ({ normal: 'normal', bold: 'bold' }[value] ?? value)
-  const embedded = fonts.map(({ url, family, weight: fontWeight, style = 'normal' }) =>
-    `<font embed-url="${escape(url)}" kerning="yes"><font-triplet name="${escape(family)}" style="${escape(style)}" weight="${escape(weight(fontWeight))}"/></font>`).join('')
-  const substitutions = Object.entries(GENERIC).map(([from, to]) =>
-    `<substitution><from font-family="${from}"/><to font-family="${to}"/></substitution>`).join('')
+  const embedded = fonts.map(({ url, family, weight, style }) =>
+    `<font embed-url="${escape(url)}" kerning="yes"><font-triplet name="${escape(family)}" style="${escape(style)}" weight="${weight}"/></font>`).join('')
   return `<?xml version="1.0" encoding="UTF-8"?>
 <fop version="1.0">
   <base>${escape(base)}</base>
@@ -448,7 +527,7 @@ function fopConfig(fonts, base) {
   <renderers>
     <renderer mime="application/pdf">
       <version>1.4</version>
-      <fonts>${embedded}<auto-detect/><substitutions>${substitutions}</substitutions></fonts>
+      <fonts>${embedded}</fonts>
     </renderer>
   </renderers>
 </fop>
@@ -492,6 +571,9 @@ function fopProblems(output) {
     if (found && /Alternate text is missing on external-graphic/.test(found[1])) {
       return ['An image has no text alternative. Give each mediaobject and inlinemediaobject an <alt>, which screen readers read.']
     }
+    // FOP prints such text in another font of the family.
+    const font = found && /Font "([^"]*),([^",]*),(\d+)" not found/.exec(found[1])
+    if (font) return [`No font was supplied for ${font[1]} in ${font[2]}, weight ${font[3]}. Add it to the job's fonts or the tools' fonts.`]
     return found ? [found[1]] : []
   }))]
 }
@@ -570,5 +652,5 @@ function checkPdf(pdf, { expected, pages, document, marks, page, numbers }) {
     }
   })
   refuseAll('Some pages do not show the right marking or page number', problems)
-  return { printed, markings }
+  return { printed, markings, embedded: new Set([...fonts.keys()].map((font) => /\/BaseFont\s*\/([^\s/[\]<>()]+)/.exec(printed.readDictionary(font))?.[1]?.replace(/^[A-Z]{6}\+/, '')).filter(Boolean)) }
 }

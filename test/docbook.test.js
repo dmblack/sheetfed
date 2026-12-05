@@ -2,6 +2,7 @@
 // FOP_TOOLS is a JSON file with the paths that fop() in src/fop.js takes.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -232,7 +233,7 @@ test('the layout gives where each part with an id is printed, on each page', asy
     <para xml:id="p2">Before <phrase xml:id="ph1">picked</phrase> after.</para>
     <informaltable><tgroup cols="2"><tbody><row><entry xml:id="c1"><para>same</para></entry><entry xml:id="c2"><para>same</para></entry></row></tbody></tgroup></informaltable>
     </section>`).replace('<article ', '<article xml:id="doc" '), { markings: { classification: 'OFFICIAL' } })
-  const { pdf, layout, intermediate } = await publishWithLayout(input, { fop: tools, root, policies: [] })
+  const { pdf, layout, intermediate, glyphs, resources } = await publishWithLayout(input, { fop: tools, root, policies: [] })
   const count = pages(pdf).length
   assert.ok(count >= 2)
   // FOP's intermediate format has the same pages, and the structure map gives each piece of text its part.
@@ -242,6 +243,31 @@ test('the layout gives where each part with an id is printed, on each page', asy
   const owner = (text) => layout.structure[new RegExp(`<text [^>]*foi:struct-ref="([^"]*)"[^>]*>[^<]*\\b${text}\\b`).exec(laidOut)[1]]
   assert.deepEqual([owner('picked'), owner('Before'), owner('word0')], ['ph1', 'p2', 'p1'])
   assert.ok(Object.values(layout.structure).every((id) => ['doc', 's1', 'p1', 'p2', 'ph1', 'c1', 'c2'].includes(id)))
+  // Each character of each text has where its glyph is printed, in the text's own coordinates: the first glyph is
+  // at the text's x, and each glyph is after the one before it.
+  const texts = laidOut.split('<page ').slice(1).map((page) => [...page.matchAll(/<text ([^>]*)>([^<]*)<\/text>/g)])
+  assert.equal(glyphs.length, count)
+  glyphs.forEach((page, index) => {
+    assert.equal(page.length, texts[index].length)
+    page.forEach((positions, at) => {
+      const [, attributes, text] = texts[index][at]
+      assert.deepEqual(positions.map((glyph) => glyph === null), [...text].map((character) => /\s/u.test(character)), text)
+      if (/^\S/u.test(text)) assert.equal(positions[0][0], Number(/(?:^|\s)x="(-?\d+)"/.exec(attributes)[1]), text)
+      const placed = positions.filter(Boolean)
+      placed.slice(1).forEach(([x], next) => assert.ok(x >= placed[next][0] + placed[next][1] - 2000, text))
+    })
+  })
+  // The fonts are those that the text is printed in, as the intermediate format names them, with their files.
+  const fontFile = (id) => JSON.parse(readFileSync(process.env.FOP_TOOLS, 'utf8')).fonts
+    .find((font) => `${font.family},${font.style ?? 'normal'},${{ normal: '400', bold: '700' }[font.weight ?? 'normal'] ?? font.weight}` === id).path
+  assert.deepEqual(resources.fonts.map(({ id }) => id).sort(), ['Liberation Sans,normal,400', 'Liberation Sans,normal,700', 'Liberation Serif,normal,400'])
+  for (const font of resources.fonts) {
+    assert.deepEqual(font.bytes, await readFile(fontFile(font.id)))
+    assert.equal(font.sha256, createHash('sha256').update(font.bytes).digest('hex'))
+    assert.ok(laidOut.includes(`family="${font.family}"`))
+  }
+  assert.deepEqual(resources.fonts.map(({ name }) => name).sort(), ['LiberationSans', 'LiberationSans-Bold', 'LiberationSerif'])
+  assert.deepEqual(resources.images, [])
   assert.equal(layout.pages.length, count)
   assert.deepEqual({ ...layout.pages[0], width: Math.round(layout.pages[0].width), height: Math.round(layout.pages[0].height) }, { page: 1, width: 595, height: 842, marking: null })
   const of = (id) => layout.regions.filter((region) => region.id === id)
@@ -369,7 +395,11 @@ test('images from the job folder are printed, with their text alternatives, and 
   const input = job(article(`<para>Before.</para>
     <mediaobject xml:id="red"><alt>A red box</alt><imageobject><imagedata fileref="pictures/red.png"/></imageobject></mediaobject>
     <para>Inline <inlinemediaobject xml:id="blue"><alt>A blue box</alt><imageobject><imagedata fileref="pictures/blue.svg"/></imageobject></inlinemediaobject> image.</para>`))
-  const { pdf, layout } = await publishWithLayout(input, { fop: tools, root, policies: [] })
+  const { pdf, layout, intermediate, resources } = await publishWithLayout(input, { fop: tools, root, policies: [] })
+  // The images are given by their paths, as the intermediate format names them.
+  assert.deepEqual(resources.images.map(({ id, mediaType, bytes }) => [id, mediaType, bytes.length]),
+    [['pictures/red.png', 'image/png', readFileSync(join(root, 'pictures/red.png')).length], ['pictures/blue.svg', 'image/svg+xml', readFileSync(join(root, 'pictures/blue.svg')).length]])
+  assert.deepEqual([...intermediate.toString('utf8').matchAll(/<image [^>]*xlink:href="([^"]*)"/g)].map(([, href]) => href), ['pictures/red.png', 'pictures/blue.svg'])
   const [red] = layout.regions.filter(({ id }) => id === 'red')
   const [blue] = layout.regions.filter(({ id }) => id === 'blue')
   assert.deepEqual([red.width, red.height, blue.width, blue.height], [40, 20, 60, 30])
@@ -396,6 +426,35 @@ test('images that are outside the job folder, unknown, unsafe or without a text 
   await assert.rejects(run(image('ok.png', '')), /An image has no text alternative\. Give each mediaobject and inlinemediaobject an <alt>/)
   await assert.rejects(run(job(article('<mediaobject><alt>A</alt><imageobject><imagedata fileref="ok.png" format="linespecific"/></imageobject></mediaobject>'))),
     /format="linespecific", which puts the text of another file in the document/)
+})
+
+// It publishes four times.
+test('FOP is given only the fonts that the job and the tools supply, and the fonts it used are given', { timeout: 90_000 }, async () => {
+  const listed = JSON.parse(readFileSync(process.env.FOP_TOOLS, 'utf8'))
+  const body = article('<para>Plain, <emphasis>leaning</emphasis> and <emphasis role="bold">heavy</emphasis>.</para>')
+  // A family that was not supplied is refused, even with another family after it that FOP would use instead.
+  await assert.rejects(run(job(body, { styles: { parameters: { 'body.font.family': 'Not Supplied, Liberation Serif' } } })),
+    (error) => error instanceof JobError && /names fonts that are not in the job's fonts or the tools' fonts:\n {2}Not Supplied$/.test(error.message))
+  // Generic families are printed with Sheetfed's default fonts, which must be supplied too.
+  const generic = await publishWithLayout(job(body, { styles: { parameters: { 'body.font.family': 'serif' } } }), { fop: tools, root, policies: [] })
+  assert.ok(generic.resources.fonts.some(({ id }) => id === 'Liberation Serif,normal,400'))
+  // A style of a family that was not supplied is refused, not printed in another style.
+  const upright = fop({ ...listed, fonts: listed.fonts.filter(({ style }) => style !== 'italic') })
+  await assert.rejects(run(job(body), { fop: upright }), (error) => error instanceof JobError &&
+    error.message.includes('No font was supplied for Liberation Serif in italic, weight 400. Add it to the job\'s fonts or the tools\' fonts.'))
+  // A job's font replaces the tools' font with the same family, style and weight.
+  const sans = listed.fonts.find(({ family, style, weight }) => family === 'DejaVu Sans' && style === 'normal' && weight === 'normal')
+  mkdirSync(join(root, 'fonts'), { recursive: true })
+  writeFileSync(join(root, 'fonts/replacement.ttf'), readFileSync(sans.path))
+  const replaced = await publishWithLayout(job(body, { fonts: [{ family: 'Liberation Serif', source: 'fonts/replacement.ttf', weight: '400' }] }), { fop: tools, root, policies: [] })
+  const serif = replaced.resources.fonts.find(({ id }) => id === 'Liberation Serif,normal,400')
+  assert.deepEqual([serif.name, serif.sha256], ['DejaVuSans', createHash('sha256').update(readFileSync(sans.path)).digest('hex')])
+  assert.match(execFileSync('pdffonts', ['-'], { input: replaced.pdf }).toString(), /\+DejaVuSans\s/)
+  // Weights and styles must be ones that FOP has.
+  await assert.rejects(run(job(body, { fonts: [{ family: 'Liberation Serif', source: 'fonts/replacement.ttf', weight: 'heavy' }] })),
+    (error) => error instanceof JobError && /fonts\[0\]\.weight must be normal, bold or 100 to 900, not heavy/.test(error.message))
+  assert.throws(() => fop({ ...listed, fonts: [{ family: 'Liberation Serif', path: sans.path, style: 'slanted' }] }), /fonts\[0\]\.style must be normal, italic or oblique/)
+  assert.throws(() => fop({ ...listed, fonts: [{ family: 'Liberation Serif' }] }), /fonts\[0\] needs a path/)
 })
 
 test('text that is missing from the finished PDF is refused', async () => {

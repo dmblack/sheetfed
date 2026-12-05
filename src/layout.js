@@ -24,11 +24,16 @@ import { readXml } from './fo.js'
  * parents       Map from each id in the document, including those Sheetfed added, to the nearest id around it.
  * components    The ids of the parts of the document that start new page sequences.
  *
- * Returns { regions, structure, problems }. regions is [{ id, page, x, y, width, height, lines: [{ x, y, width,
- * height }] }], in points from the top left of the page, with pages numbered from 1. Text in headers and footers,
- * and text without an id around it, has no region. structure is { [place]: id }: for each place in FOP's structure
- * that text or an image in FOP's laid-out pages refers to with foi:struct-ref, the nearest of the document's ids
- * around it. This is a guard rail, not a guarantee.
+ * Returns { regions, structure, glyphs, fonts, images, problems }. regions is [{ id, page, x, y, width, height,
+ * lines: [{ x, y, width, height }] }], in points from the top left of the page, with pages numbered from 1. Text in
+ * headers and footers, and text without an id around it, has no region. structure is { [place]: id }: for each place
+ * in FOP's structure that text or an image in FOP's laid-out pages refers to with foi:struct-ref, the nearest of the
+ * document's ids around it. glyphs is [[[[x, advance] or null]]]: for each page, for each text element of FOP's
+ * laid-out page, in order, for each character of its text, where its glyph is printed in the finished PDF, in
+ * millipoints, in the text element's own coordinates, as its x is. White space is null. fonts is the fonts that text
+ * is printed in, as FOP names them, such as "Liberation Serif,italic,400", and images the images on the pages, by the
+ * paths FOP gives.
+ * This is a guard rail, not a guarantee.
  */
 export function readRegions({ fo, intermediate, printed, ids, parents, components }) {
   const flows = readFlows(fo, parents, components)
@@ -54,31 +59,40 @@ export function readRegions({ fo, intermediate, printed, ids, parents, component
       runs.get(key).boxes.push(box)
     }
   }
+  const glyphs = pages.map(({ texts }) => texts.map(() => []))
   pages.forEach(({ texts, images }, page) => {
     // Images are where FOP laid them out, from the top of the page. Boxes are from the bottom, as in the PDF.
     const { height } = printed.pages[page]
     for (const { ref, box: [left, top, right, bottom] } of images) if (ref !== null) add(page, ref, [left, height - bottom, right, height - top])
-    const glyphs = []
+    const printedGlyphs = []
     for (const item of printed.readText(page)) {
-      for (const { character, box } of item.cells()) {
-        for (const one of character) if (!/\s/u.test(one)) glyphs.push({ character: one, box })
+      for (const { character, box, start, end } of item.cells()) {
+        for (const one of character) if (!/\s/u.test(one)) printedGlyphs.push({ character: one, box, start, end })
       }
     }
     let at = 0
-    for (const { ref, text } of texts) {
+    for (const [index, { ref, text, matrix }] of texts.entries()) {
       let box = null
+      const positions = glyphs[page][index]
+      // From the PDF's points, up from the bottom of the page, to the text's own millipoints.
+      const local = ([x, y]) => inverse(matrix, x * 1000, (height - y) * 1000)
       for (const character of text) {
-        if (/\s/u.test(character)) continue
-        const glyph = glyphs[at++]
+        if (/\s/u.test(character)) {
+          positions.push(null)
+          continue
+        }
+        const glyph = printedGlyphs[at++]
         if (glyph?.character !== character) {
           problems.push(`page ${page + 1} of the PDF does not have the same text as FOP's laid-out page, at "${text.trim().slice(0, 40)}"`)
           return
         }
+        const [start, end] = [local(glyph.start), local(glyph.end)]
+        positions.push([Math.round(start[0]), Math.round(end[0] - start[0])])
         box = box ? [Math.min(box[0], glyph.box[0]), Math.min(box[1], glyph.box[1]), Math.max(box[2], glyph.box[2]), Math.max(box[3], glyph.box[3])] : glyph.box
       }
       if (box && ref !== null) add(page, ref, box)
     }
-    if (at !== glyphs.length) problems.push(`page ${page + 1} of the PDF has text that FOP's laid-out page does not have`)
+    if (at !== printedGlyphs.length) problems.push(`page ${page + 1} of the PDF has text that FOP's laid-out page does not have`)
   })
 
   const round = (value) => Math.round(value * 100) / 100
@@ -100,7 +114,8 @@ export function readRegions({ fo, intermediate, printed, ids, parents, component
     const [id] = nearest ? idsAround(nearest) : []
     if (id !== undefined) structure[place] = id
   }
-  return { regions, structure, problems }
+  const fonts = new Set(pages.flatMap(({ texts }) => texts.filter(({ text }) => /\S/u.test(text)).map(({ font }) => font)))
+  return { regions, structure, glyphs, fonts, images: new Set(pages.flatMap(({ images }) => images.map(({ href }) => href))), problems }
 }
 
 // The element tree of each fo:flow in the XSL-FO. Each element has the id of the nearest element around it with
@@ -136,9 +151,10 @@ function readFlows(fo, parents, components) {
 }
 
 // The structure of each fo:flow in FOP's laid-out pages, and the text and images of each page:
-// [{ texts: [{ ref, text }], images: [{ ref, box }] }]. ref is the place in the structure that the text or image
-// belongs to, or null for text that belongs to none, such as leader dots. box is [left, top, right, bottom], in
-// points from the top left of the page.
+// [{ texts: [{ ref, text, matrix, font }], images: [{ ref, box, href }] }]. ref is the place in the structure that
+// the text or image belongs to, or null for text that belongs to none, such as leader dots. matrix is the transform
+// from the text's own coordinates to the page's, and font is the font it is printed in, as FOP names it. box is
+// [left, top, right, bottom], in points from the top left of the page.
 function readIntermediate(intermediate) {
   const structures = []
   const pages = []
@@ -146,6 +162,8 @@ function readIntermediate(intermediate) {
   const transforms = []
   let structure = false
   let text = null
+  // FOP writes only the parts of the font that change.
+  const font = { family: '', style: 'normal', weight: '400' }
   readXml(intermediate, {
     open(name, attributes) {
       if (name === 'page' || name === 'viewport' || name === 'g') {
@@ -160,15 +178,17 @@ function readIntermediate(intermediate) {
         else structures.push(node)
         stack.push(node)
       } else if (name === 'page') pages.push({ texts: [], images: [] })
-      else if (name === 'text') {
-        text = { ref: attributes['foi:struct-ref'] ?? null, text: '' }
+      else if (name === 'font') {
+        for (const key of ['family', 'style', 'weight']) if (attributes[key] !== undefined) font[key] = attributes[key]
+      } else if (name === 'text') {
+        text = { ref: attributes['foi:struct-ref'] ?? null, text: '', matrix: transforms.at(-1) ?? IDENTITY, font: `${font.family},${font.style},${font.weight}` }
         pages.at(-1)?.texts.push(text)
       } else if (name === 'image' || name === 'foreign-object') {
         const [x, y, width, height] = ['x', 'y', 'width', 'height'].map((key) => Number(attributes[key] ?? 0))
         const corners = [[x, y], [x + width, y], [x, y + height], [x + width, y + height]].map(([across, down]) => point(transforms.at(-1), across, down))
         const xs = corners.map(([across]) => across / 1000)
         const ys = corners.map(([, down]) => down / 1000)
-        pages.at(-1)?.images.push({ ref: attributes['foi:struct-ref'] ?? null, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] })
+        pages.at(-1)?.images.push({ ref: attributes['foi:struct-ref'] ?? null, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], href: attributes['xlink:href'] ?? null })
       }
     },
     text(value) { if (text) text.text += value },
@@ -202,6 +222,10 @@ function linkStructure(element, structure, owners) {
 const IDENTITY = [1, 0, 0, 1, 0, 0]
 const combine = ([a, b, c, d, e, f], [A, B, C, D, E, F]) => [a * A + c * B, b * A + d * B, a * C + c * D, b * C + d * D, a * E + c * F + e, b * E + d * F + f]
 const point = ([a, b, c, d, e, f], x, y) => [a * x + c * y + e, b * x + d * y + f]
+const inverse = ([a, b, c, d, e, f], x, y) => {
+  const determinant = a * d - b * c
+  return [(d * (x - e) - c * (y - f)) / determinant, (a * (y - f) - b * (x - e)) / determinant]
+}
 
 function readTransform(text) {
   let matrix = IDENTITY

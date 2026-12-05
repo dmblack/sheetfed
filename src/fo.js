@@ -7,7 +7,7 @@
 const NAME = /^[A-Za-z_][\w.-]*(?::[A-Za-z_][\w.-]*)?$/
 const ENTITIES = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" }
 
-function decode(text) {
+export function decode(text) {
   return text.replace(/&(#x[0-9A-Fa-f]+|#\d+|\w+);/g, (match, name) => {
     if (name[0] === '#') return String.fromCodePoint(parseInt(name.slice(name[1] === 'x' ? 2 : 1), name[1] === 'x' ? 16 : 10))
     if (!(name in ENTITIES)) throw new Error(`The XML uses an unknown entity: ${match}`)

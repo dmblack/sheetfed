@@ -29,11 +29,11 @@ Sheetfed:
 4. Fixes each space before and after a block at its optimum. FOP 2.10 put the last lines of some pages below the area for the text, into the margin, without a warning, when spaces could shrink.
 5. Keeps the document's ids. The DocBook XSL stylesheets put some ids on no element, such as those of titles, links, bold text, paragraphs in footnotes, items of variable lists and members of simple lists. Sheetfed's stylesheet puts each title's id on the title where it heads its part, not in the contents or running headers. For inline elements, and for a few block elements whose templates make whole elements, it puts the id on what the element made, or on an inline or block around it, if that does not have it already. Any id that still has no place, and the id of a table row, for which FOP finds no place, is handled by pointing links, page numbers and bookmarks to it to the nearest element around it that has one, and removing its named destination. Then Sheetfed refuses page numbers and links in the XSL-FO that refer to an id it does not have. FOP prints a blank for such a page number, and makes a link that goes nowhere, without a warning. Jing finds such links in the DocBook, but not ones that a style or Sheetfed itself makes.
 6. Lays the pages out with FOP once, then makes the PDF from that layout.
-7. Refuses the job if Saxon, DocBook XSL or FOP reports a problem, such as a font that cannot be found.
+7. Gives FOP only the fonts that the tools and the job supply, and refuses a font family that the XSL-FO names that neither supplies ([decision 0030](0030-every-font-is-supplied.md)). Refuses the job if Saxon, DocBook XSL or FOP reports a problem, such as a style of a font that was not supplied, or a character that the fonts do not have.
 8. Checks the finished PDF: every page is the size that the job asks for, turned in the parts that the job turns; every image is on the pages; every font is embedded; the text check ([decision 0024](0024-check-the-finished-pdf.md)) and the visibility check ([decision 0025](0025-check-that-printed-text-can-be-seen.md)) against the XSL-FO that FOP was given; and that each page shows the right marking at the top and bottom, its page number, and nothing else in its margins.
 9. Makes the same job give the same bytes ([decision 0009](0009-reproducibility.md)). The tools run in UTC. With `target.date`, every date that FOP writes, in the document information and the XMP metadata, is replaced with that date. FOP's random file identifier is replaced with one made from the rest of the file. Each replacement is the same length, so the PDF's offsets stay valid. A PDF date has whole seconds, so `target.date` cannot have fractions of a second.
 
-The tools are supplied by the caller, like the browser: Java, Saxon HE, Jing, FOP, the DocBook XSL stylesheets and the DocBook schema. Sheetfed never looks for them. It records their versions in the PDF's metadata.
+The tools are supplied by the caller, like the browser: Java, Saxon HE, Jing, FOP, the DocBook XSL stylesheets, the DocBook schema and the fonts. Sheetfed never looks for them. It records their versions in the PDF's metadata.
 
 ### Markings
 
@@ -84,9 +84,8 @@ HTML with Chromium stays, unchanged, until it is decided whether it is still nee
 This is **not a guarantee**. In particular:
 
 - The text check compares the PDF with the XSL-FO, not with the DocBook. Text that a stylesheet leaves out, such as with profiling or a template that prints nothing, is not found.
-- If a font is not found, FOP can use the next font in the family list without a warning. The text is embedded and readable, but not in the font that was asked for.
 - Included files, and files other than images that the document refers to, are not supported yet.
 - The SVG checks look for known ways to refer to other files. They are not a sandbox for SVG from people you do not trust.
 - An XSL stylesheet is code. Saxon lets it write files and read any file that the user running Sheetfed can, including into the PDF. So it comes only from the caller, never from the job file. Use only stylesheets that you trust.
-- The same bytes need the same job, files, tools, fonts and `target.date`. Another version of Java, Saxon, DocBook XSL or FOP, or another font found by FOP, can give other bytes.
+- The same bytes need the same job, files, tools, fonts and `target.date`. Another version of Java, Saxon, DocBook XSL, FOP or a font can give other bytes.
 - Only one style of marking is supported: the same marking at the top and bottom of each page of a part. Marking each page with the highest marking of its content needs another step.

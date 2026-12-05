@@ -36,13 +36,17 @@ const pdf = await publish(job, {
 
 Sheetfed checks a DocBook 5 document against the DocBook schema, turns it into XSL-FO with the DocBook XSL stylesheets, and lays it out once with FOP. It refuses the job if any tool reports a problem, or if a page number or link refers to an id that is not in the document. Then it checks the finished PDF: every page must be the size that the job asks for, every font must be embedded, all the text must be printed once and be seen, and each page must show its marking and page number, with nothing else in its margins. With `target.date`, the same job gives the same bytes. See [decision 0026](docs/decisions/0026-publish-docbook-with-apache-fop.md).
 
-The tools are given in a JSON file. [ci/tools.json](ci/tools.json) has the paths of Debian's packages: `default-jre-headless docbook-xsl-ns docbook5-xml fop jing libsaxonhe-java`.
+The tools are given in a JSON file. [ci/tools.json](ci/tools.json) has the paths of Debian's packages: `default-jre-headless docbook-xsl-ns docbook5-xml fop jing libsaxonhe-java`, and the fonts of the default house style, from `fonts-liberation fonts-dejavu-core fonts-dejavu-extra`.
 
 ```json
 { "java": "/usr/bin/java", "saxon": "/usr/share/java/Saxon-HE.jar", "jing": "/usr/bin/jing", "fop": "/usr/bin/fop",
   "docbookXsl": "/usr/share/xml/docbook/stylesheet/docbook-xsl-ns",
-  "docbookRng": "/usr/share/xml/docbook/schema/rng/5.0/docbook.rng" }
+  "docbookRng": "/usr/share/xml/docbook/schema/rng/5.0/docbook.rng",
+  "fonts": [{ "family": "Liberation Serif", "path": "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf" },
+            { "family": "Liberation Serif", "path": "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf", "weight": "bold" }] }
 ```
+
+`fonts` lists the TrueType and OpenType files that FOP may use, by family, `weight` (`normal`, `bold` or `100` to `900`) and `style` (`normal`, `italic` or `oblique`). FOP is given these and the job's `fonts`, and no others: it does not look for fonts on the computer. The default house style uses Liberation Serif, Sans and Mono, and DejaVu Sans for symbols, each in four styles. See [decision 0030](docs/decisions/0030-every-font-is-supplied.md).
 
 - `page` gives the size, orientation, margins and page numbers, as for HTML. The markings are printed in the top and bottom margins, and the page number as "N / M" at the bottom right.
 - `page.parts` turns the pages of parts that start new pages, such as chapters and appendices, by `xml:id`: `"parts": { "appendix-b": { "orientation": "landscape" } }`. Everything inside them is turned too. To turn only a table on its page, use DocBook's `orient="land"`.
@@ -61,7 +65,7 @@ The tools are given in a JSON file. [ci/tools.json](ci/tools.json) has the paths
   - `roles` give XSL-FO properties to an element whose `role` has that word, such as `<phrase role="param">`.
 - For what data cannot do, the caller can add XSL stylesheets with `--stylesheet <file>`, or `stylesheets` in the library, as paths or bytes. They are imported in order, after `styles`. **An XSL stylesheet is code:** it can read and write any file that the user running Sheetfed can, so it can never be named in the job. Use only stylesheets that you trust. Neither styles nor stylesheets can change the job's page settings, markings or page numbers. Pages of another size are refused.
 - Sheetfed uses the DocBook XSL stylesheets for XSLT 1.0, not their successor xslTNG, whose print output needs a commercial formatter. See [decision 0027](docs/decisions/0027-docbook-xsl-and-fop-not-xsltng.md).
-- `fonts` are added to FOP's fonts. FOP also finds the fonts installed on the computer.
+- `fonts` are added to the tools' fonts, and replace one with the same family, weight and style. A family that the XSL-FO names but that neither supplies is refused, and so is a weight or style of a family that was not supplied. Generic families, such as `serif`, are printed with the Liberation fonts.
 - A part of the document chooses a marking from `markings.pages` with DocBook's `security` attribute: `<chapter security="annex">`. Only the document and the parts directly inside a set, book or part, such as chapters and appendices, start new pages, so only they can have a different marking.
 - Images can be PNG, JPEG, GIF or SVG files in the job folder, named by their path: `<imagedata fileref="images/logo.png"/>`. Each needs an `<alt>`, which screen readers read. An SVG image cannot refer to other files, or have scripts or text of its own. Their hashes are recorded in the metadata. Included files and other files that the document refers to are not supported yet.
 - `scripts`, `style`, `allowQuirksMode`, `page.border` and `page.padding` are only for HTML.
@@ -70,13 +74,21 @@ The tools are given in a JSON file. [ci/tools.json](ci/tools.json) has the paths
 
 `--layout <file>`, or `publishWithLayout(job, options)` in the library, also gives where each part of the document with an `xml:id` is printed, so that a program can find the part at a point on a page. `--intermediate <file>`, or `intermediate` in the library, gives the pages as FOP laid them out, in FOP's own [intermediate format](https://xmlgraphics.apache.org/fop/2.10/intermediate.html), so that a program can draw them without reading the PDF. See [decision 0029](docs/decisions/0029-where-each-part-is-printed.md).
 
+To draw those pages, `--resources <folder>`, or `resources`, gives the fonts and images that they use, and `--glyphs <file>`, or `glyphs`, where each glyph of their text is printed, so that a program needs no fonts or font metrics of its own. See [decision 0030](docs/decisions/0030-every-font-is-supplied.md).
+
 ```js
 const { pdf, layout, intermediate } = await publishWithLayout(job, options)
 // layout.pages:     [{ page: 1, width: 595.28, height: 841.89, marking: null }]
 // layout.regions:   [{ id: 'ac-2', page: 14, x: 56.7, y: 92.1, width: 481.9, height: 310.4, lines: [{ x, y, width, height }] }]
 // layout.structure: { '14': 'ac-2' }, the part of each foi:struct-ref in intermediate
 // intermediate:     FOP's XML bytes, unchanged
+// glyphs:           [[[[0, 5560], [5560, 2770], null]]], for each page, each <text> of intermediate and each of its
+//                   characters: [x, advance] in millipoints, in the text's own coordinates, or null for white space
+// resources.fonts:  [{ id: 'Liberation Serif,normal,400', family, style, weight, name: 'LiberationSerif', sha256, bytes }]
+// resources.images: [{ id: 'images/logo.png', mediaType: 'image/png', sha256, bytes }]
 ```
+
+A font's `id` is how the intermediate format names it, by its `family`, `style` and `weight`, and `name` is its PostScript name, as the PDF names it. An image's `id` is its path in the job, as the intermediate format's `xlink:href` names it. The command line writes each file to `fonts/` or `images/` in the folder, named by its hash, and lists them in `resources.json`, with `file` instead of `bytes`.
 
 Lengths are in points, from the top left of the page, and pages are numbered from 1. Each id has a region on each page that it is printed on, covering its lines and those of the parts inside it. Text in headers and footers, and text without an id around it, has no region. Sheetfed matches every character of FOP's laid-out pages to the finished PDF, and refuses the job if they differ. The intermediate format has no dates, so the same job gives the same bytes.
 

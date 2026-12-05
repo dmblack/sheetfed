@@ -4,5 +4,23 @@
   "jing": "/usr/bin/jing",
   "fop": "/usr/bin/fop",
   "docbookXsl": "/usr/share/xml/docbook/stylesheet/docbook-xsl-ns",
-  "docbookRng": "/usr/share/xml/docbook/schema/rng/5.0/docbook.rng"
+  "docbookRng": "/usr/share/xml/docbook/schema/rng/5.0/docbook.rng",
+  "fonts": [
+    { "family": "Liberation Serif", "path": "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf", "weight": "normal", "style": "normal" },
+    { "family": "Liberation Serif", "path": "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf", "weight": "bold", "style": "normal" },
+    { "family": "Liberation Serif", "path": "/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf", "weight": "normal", "style": "italic" },
+    { "family": "Liberation Serif", "path": "/usr/share/fonts/truetype/liberation/LiberationSerif-BoldItalic.ttf", "weight": "bold", "style": "italic" },
+    { "family": "Liberation Sans", "path": "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "weight": "normal", "style": "normal" },
+    { "family": "Liberation Sans", "path": "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf", "weight": "bold", "style": "normal" },
+    { "family": "Liberation Sans", "path": "/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf", "weight": "normal", "style": "italic" },
+    { "family": "Liberation Sans", "path": "/usr/share/fonts/truetype/liberation/LiberationSans-BoldItalic.ttf", "weight": "bold", "style": "italic" },
+    { "family": "Liberation Mono", "path": "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf", "weight": "normal", "style": "normal" },
+    { "family": "Liberation Mono", "path": "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf", "weight": "bold", "style": "normal" },
+    { "family": "Liberation Mono", "path": "/usr/share/fonts/truetype/liberation/LiberationMono-Italic.ttf", "weight": "normal", "style": "italic" },
+    { "family": "Liberation Mono", "path": "/usr/share/fonts/truetype/liberation/LiberationMono-BoldItalic.ttf", "weight": "bold", "style": "italic" },
+    { "family": "DejaVu Sans", "path": "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "weight": "normal", "style": "normal" },
+    { "family": "DejaVu Sans", "path": "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "weight": "bold", "style": "normal" },
+    { "family": "DejaVu Sans", "path": "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf", "weight": "normal", "style": "italic" },
+    { "family": "DejaVu Sans", "path": "/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf", "weight": "bold", "style": "italic" }
+  ]
 }

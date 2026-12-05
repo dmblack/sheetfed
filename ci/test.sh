@@ -3,7 +3,7 @@
 set -eu
 
 echo "node $(node --version)"
-dpkg-query -W chromium chromium-headless-shell fonts-dejavu-core fonts-freefont-ttf fonts-liberation \
+dpkg-query -W chromium chromium-headless-shell fonts-dejavu-core fonts-dejavu-extra fonts-freefont-ttf fonts-liberation \
   default-jre-headless docbook-xsl-ns docbook5-xml fop jing libsaxonhe-java
 export FOP_TOOLS=ci/tools.json
 

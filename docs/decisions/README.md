@@ -39,3 +39,4 @@ Do not rewrite the decision in an accepted record. Add a new record that replace
 | [0027](0027-docbook-xsl-and-fop-not-xsltng.md) | Keep the DocBook XSL stylesheets and FOP for print, not DocBook xslTNG, and need no commercial tools | Accepted |
 | [0028](0028-styles-as-data.md) | Give DocBook styles as data, in the DocBook XSL stylesheets' own terms | Accepted; Implemented, except the JSON Schema |
 | [0029](0029-where-each-part-is-printed.md) | Give where each part of a DocBook document is printed | Accepted (regions for each part with an id, from FOP's one layout); Implemented (details) |
+| [0030](0030-every-font-is-supplied.md) | Supply every font, and give the fonts, images and glyphs that the pages use | Accepted; Implemented (details) |

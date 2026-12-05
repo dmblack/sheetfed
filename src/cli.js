@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto'
-import { readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { dirname, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { chromium } from './chromium.js'
 import { fop } from './fop.js'
@@ -15,9 +15,11 @@ const HELP = `Usage: sheetfed <job.json> <output.pdf> --tools <tools.json> [opti
 
 Use - as the output to write the PDF to standard output. Messages go to standard error.
 
-  --tools <file>        JSON with the paths of java, saxon, jing, fop, docbookXsl and docbookRng
+  --tools <file>        JSON with the paths of java, saxon, jing, fop, docbookXsl, docbookRng and fonts
   --layout <file>       DocBook: also write where each part with an xml:id is printed, as JSON
   --intermediate <file> DocBook: also write the pages as FOP laid them out, in FOP's intermediate format (XML)
+  --glyphs <file>       DocBook: also write where each glyph of the intermediate format's text is printed, as JSON
+  --resources <folder>  DocBook: also write the fonts and images that the pages use, with resources.json
   --stylesheet <file>   DocBook: an XSL stylesheet that customises DocBook XSL. It is code that runs with your
                         access, so use only stylesheets you trust. Repeat to add more.
   --browser <path>      Chromium or chromium-headless-shell
@@ -54,6 +56,8 @@ function readArguments() {
         tools: { type: 'string' },
         layout: { type: 'string' },
         intermediate: { type: 'string' },
+        glyphs: { type: 'string' },
+        resources: { type: 'string' },
         stylesheet: { type: 'string', multiple: true, default: [] },
         file: { type: 'string', multiple: true, default: [] },
         finish: { type: 'string', multiple: true, default: [] },
@@ -161,14 +165,17 @@ async function main() {
   const docbook = isDocBook(job)
   if (docbook && !values.tools) throw new UsageError(`${job.document} is DocBook, so --tools is required.\n\n${HELP}`)
   if (!docbook && !values.browser) throw new UsageError(`${job.document ?? 'The document'} is HTML, so --browser is required.\n\n${HELP}`)
-  if (values.layout !== undefined && !docbook) throw new UsageError('--layout can only be used with a DocBook document.')
-  if (values.intermediate !== undefined && !docbook) throw new UsageError('--intermediate can only be used with a DocBook document.')
+  // The layout and what comes with it are only for DocBook, and each is written to a place of its own.
+  const extras = ['layout', 'intermediate', 'glyphs', 'resources'].filter((name) => values[name] !== undefined)
+  for (const name of extras) if (!docbook) throw new UsageError(`--${name} can only be used with a DocBook document.`)
   if (values.stylesheet.length && !docbook) throw new UsageError('--stylesheet can only be used with a DocBook document.')
-  if (values.layout !== undefined && (values.layout === '-' || resolve(values.layout) === resolve(output))) {
-    throw new UsageError('--layout must be a file other than the output.')
-  }
-  if (values.intermediate !== undefined && (values.intermediate === '-' || [output, values.layout].some((other) => other !== undefined && resolve(other) === resolve(values.intermediate)))) {
-    throw new UsageError('--intermediate must be a file other than the output and the layout.')
+  const taken = output === '-' ? [] : [resolve(output)]
+  for (const name of extras) {
+    const place = values[name] === '-' ? null : resolve(values[name])
+    if (!place || taken.some((other) => other === place || (name === 'resources' && other.startsWith(`${place}${sep}`)))) {
+      throw new UsageError(`--${name} must be a ${name === 'resources' ? 'folder' : 'file'} of its own, not - or another output${name === 'resources' ? ' or a folder with one in it' : ''}.`)
+    }
+    taken.push(place)
   }
   const options = {
     fop: docbook ? await readTools(values.tools) : undefined,
@@ -183,11 +190,27 @@ async function main() {
     timeout: seconds * 1000,
     signal: stop.signal
   }
-  if (values.layout === undefined && values.intermediate === undefined) return save(output, await publish(job, options))
-  const { pdf, layout, intermediate } = await publishWithLayout(job, options)
+  if (!extras.length) return save(output, await publish(job, options))
+  const { pdf, layout, intermediate, glyphs, resources } = await publishWithLayout(job, options)
   await save(output, pdf)
   if (values.layout !== undefined) await save(values.layout, Buffer.from(`${JSON.stringify(layout)}\n`))
   if (values.intermediate !== undefined) await save(values.intermediate, intermediate)
+  if (values.glyphs !== undefined) await save(values.glyphs, Buffer.from(`${JSON.stringify({ pages: glyphs })}\n`))
+  if (values.resources !== undefined) await saveResources(values.resources, resources)
+}
+
+// Writes each font and image to a file named by its hash, and resources.json, which lists them without their bytes.
+async function saveResources(folder, { fonts, images }) {
+  const file = (kind, { sha256, bytes }, extension) => ({ path: `${kind}/${sha256}${extension}`, bytes })
+  const fontFiles = fonts.map((font) => file('fonts', font, new TextDecoder().decode(font.bytes.subarray(0, 4)) === 'OTTO' ? '.otf' : '.ttf'))
+  const imageFiles = images.map((image) => file('images', image, { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/svg+xml': '.svg' }[image.mediaType]))
+  for (const kind of ['fonts', 'images']) await mkdir(join(folder, kind), { recursive: true })
+  for (const { path, bytes } of [...fontFiles, ...imageFiles]) await save(join(folder, path), bytes)
+  const list = {
+    fonts: fonts.map(({ bytes, ...font }, index) => ({ ...font, file: fontFiles[index].path })),
+    images: images.map(({ bytes, ...image }, index) => ({ ...image, file: imageFiles[index].path }))
+  }
+  await save(join(folder, 'resources.json'), Buffer.from(`${JSON.stringify(list, null, 2)}\n`))
 }
 
 main().catch((error) => {

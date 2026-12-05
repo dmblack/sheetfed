@@ -4,6 +4,15 @@ import { readXml } from '../fo.js'
 // leave the folder, such as images/logo.png. FOP reads it as a URL, so it cannot have spaces or other characters.
 export const IMAGE_PATH = /^[\w-][\w.-]*(\/[\w-][\w.-]*)*$/u
 
+// The media type of an image that checkImage accepts, from its first bytes.
+export function imageType(bytes) {
+  const starts = (...values) => values.every((value, at) => bytes[at] === value)
+  if (starts(0x89, 0x50, 0x4e, 0x47)) return 'image/png'
+  if (starts(0xff, 0xd8, 0xff)) return 'image/jpeg'
+  if (starts(0x47, 0x49, 0x46, 0x38)) return 'image/gif'
+  return 'image/svg+xml'
+}
+
 /**
  * Returns the problems with an image that a DocBook document uses: it must be a PNG, JPEG, GIF or SVG image. An SVG
  * image must not refer to anything outside itself, such as another file, a script or a style sheet, because the
