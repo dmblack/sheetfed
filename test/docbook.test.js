@@ -350,8 +350,15 @@ test('styles set the DocBook XSL stylesheets\' parameters and attribute sets, an
   assert.match(pdf.toString('latin1'), /"styles":\{"parameters":\{"body\.font\.master":14\}/)
 })
 
+/**
+ * Publishes a shared style fixture so validation and FOP rejection cases use the same document.
+ * @param {object} styles Declarative styles, including intentionally invalid values.
+ * @returns {Promise<Buffer>} The published PDF, unless validation or FOP rejects the styles.
+ */
+const styled = (styles) => run(job(article('<section><title>S</title><para>Text <phrase role="a">a</phrase>.</para></section>'), { styles }))
+
+/** Checks declarative style names and structure separately from the FOP rendering diagnostics. */
 test('styles that the DocBook XSL stylesheets do not have, or that Sheetfed sets, are refused', async () => {
-  const styled = (styles) => run(job(article('<section><title>S</title><para>Text <phrase role="a">a</phrase>.</para></section>'), { styles }))
   await assert.rejects(styled(['house.xsl']), /styles must be data[^]*An XSL stylesheet is code, so it cannot be named in the job/)
   await assert.rejects(styled({ parameters: { 'body.font.mastr': 10, 'page.width': '100mm' }, attributeSets: { 'nothing.properties': { color: 'red' } } }), (error) => error instanceof JobError
     && /styles\.parameters\.body\.font\.mastr is not a parameter of the DocBook XSL stylesheets[^]*styles\.parameters\.page\.width is set by Sheetfed[^]*styles\.attributeSets\.nothing\.properties is not an attribute set/.test(error.message))
@@ -359,8 +366,15 @@ test('styles that the DocBook XSL stylesheets do not have, or that Sheetfed sets
   await assert.rejects(styled({ roles: { phrase: { "it's": { color: 'red' } } } }), /"it's", which is not a role/)
   await assert.rejects(styled({ attributeSets: { 'table.properties': { 'Font-Size': '9pt' } } }), /"Font-Size", which is not the name of an XSL-FO property/)
   await assert.rejects(styled({ attributeSets: { 'table.properties': { color: { value: 'red' } } } }), /must be text, a number or true or false/)
-  // FOP refuses properties that do not exist and values it cannot use.
+})
+
+/** Gives one real FOP rejection its own test deadline while retaining the exact diagnostic check. */
+test('FOP refuses a style property that does not exist', async () => {
   await assert.rejects(styled({ roles: { phrase: { a: { colour: 'red' } } } }), /Invalid property encountered on "fo:inline": colour/)
+})
+
+/** Checks FOP's invalid-value diagnostic separately so two tool runs do not share one test deadline. */
+test('FOP refuses a style property value it cannot use', async () => {
   await assert.rejects(styled({ attributeSets: { 'section.title.level1.properties': { 'font-size': 'huge' } } }), /Invalid property value[^]*huge/)
 })
 
