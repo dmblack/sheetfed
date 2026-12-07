@@ -11,6 +11,7 @@
   "type": "module",
   "files": [
     "src/",
+    "schema/",
     "LICENSE",
     "README.md",
     "CHANGELOG.md"
@@ -19,7 +20,9 @@
     ".": "./src/publish.js",
     "./chromium": "./src/chromium.js",
     "./fop": "./src/fop.js",
-    "./markings": "./src/markings/markings.js"
+    "./markings": "./src/markings/markings.js",
+    "./job.schema.json": "./schema/job.schema.json",
+    "./default-job.schema.json": "./schema/default-job.schema.json"
   },
   "bin": {
     "sheetfed": "src/cli.js"
@@ -30,5 +33,9 @@
   "scripts": {
     "test": "node --test",
     "pack": "sh ci/pack.sh"
+  },
+  "devDependencies": {
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1"
   }
 }

@@ -46,6 +46,8 @@ const url = (path) => `${ORIGIN}/${path.split('/').map(encodeURIComponent).join(
  *            { page name: { box name: { CSS property: value } } }. The name '' is for all other pages.
  * policies   Functions that can refuse the job. Replaces the default, the optional environment policy.
  * finishers  [{ name, handles, run(pdf, job, read, signal) }], run in order on the printed PDF.
+ *            Sheetfed's own content and layout checks apply before these run. For final-artifact checks, put a
+ *            validating finisher last, after every converter and attachment step. See examples/finishers/command.js.
  * timeout    Time limit for the whole job, including policies and finishers, in milliseconds.
  * signal     Optional AbortSignal that stops the job and still closes the browser.
  */

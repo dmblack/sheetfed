@@ -1,4 +1,5 @@
 import { JobError } from '../job.js'
+import { refuseResourceSetting } from './resources.js'
 
 /**
  * A DocBook job's styles, as data in the DocBook XSL stylesheets' own terms (decision 0028):
@@ -9,8 +10,8 @@ import { JobError } from '../job.js'
  * roles          { element: { role: { property: value } } }: XSL-FO properties for each DocBook element with
  *                that role, such as { phrase: { param: { color: '#1F3864' } } }.
  *
- * Sheetfed writes the XSL. Every value is text, never an XPath expression or code, so a job's styles cannot read or
- * write files.
+ * Sheetfed writes the XSL. Every value is literal text, never an XPath expression or code. Settings that can
+ * select additional resources are refused: escaping a value does not prevent a tool from using it as a filename.
  */
 
 // DocBook elements that the DocBook XSL stylesheets print as text inside a line. A role puts an fo:inline around
@@ -33,7 +34,11 @@ const ROLE = /^[\w.:-]+$/u
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 const escape = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
-// Checks the form of the styles, and returns them with every value as text.
+/**
+ * Checks the styles' form and resource restrictions, and converts each accepted value to text.
+ * @param {object|undefined} styles Declarative job styles.
+ * @returns {{parameters: object, attributeSets: object, roles: object}} Validated literal settings.
+ */
 export function readStyles(styles) {
   if (styles === undefined) return { parameters: {}, attributeSets: {}, roles: {} }
   if (Array.isArray(styles)) {
@@ -53,7 +58,9 @@ export function readStyles(styles) {
     if (!isObject(list)) throw new JobError(`${where} must be an object of XSL-FO properties.`)
     return Object.fromEntries(Object.entries(list).map(([name, given]) => {
       if (!PROPERTY.test(name)) throw new JobError(`${where} has "${name}", which is not the name of an XSL-FO property.`)
-      return [name, value(`${where}.${name}`, given)]
+      const literal = value(`${where}.${name}`, given)
+      refuseResourceSetting('property', `${where}.${name}`, name, literal)
+      return [name, literal]
     }))
   }
   const named = (where, list, read) => {
@@ -77,7 +84,12 @@ export function readStyles(styles) {
     }))
   }
   return {
-    parameters: named('styles.parameters', styles.parameters, value),
+    /** Converts each parameter before checking whether it can select another resource. */
+    parameters: named('styles.parameters', styles.parameters, (where, given) => {
+      const literal = value(where, given)
+      refuseResourceSetting('parameter', where, where.slice('styles.parameters.'.length), literal)
+      return literal
+    }),
     attributeSets: named('styles.attributeSets', styles.attributeSets, properties),
     roles
   }

@@ -18,6 +18,9 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      package-sha256: ${{ steps.package.outputs.sha256 }}
     env:
       VERSION: ${{ github.ref_name }}
     steps:
@@ -39,21 +42,75 @@ jobs:
           --cap-drop=ALL --security-opt=no-new-privileges
           --security-opt=seccomp=unconfined --security-opt=apparmor=unconfined
           --env SHEETFED_VERSION="$VERSION" sheetfed-ci 2>&1 | tee test.log
-      - name: Copy the tested package and create the release files
+      - name: Preserve the exact tested npm package and its evidence
+        id: package
         run: |
-          docker cp tested:/app/dist tested-dist
-          docker run --rm --network=none sheetfed-ci node ci/release/build-info.js > build-info.json
-          node ci/release/package.js "$VERSION" tested-dist build-info.json test.log
+          docker cp tested:/app/dist tested-package
+          docker run --rm --network=none sheetfed-ci node ci/release/build-info.js > tested-package/build-info.json
+          cp test.log tested-package/test.log
+          printf 'sha256=%s\n' "$(sha256sum "tested-package/sheetfed-$VERSION.tgz" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: tested-package
+          path: tested-package/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  # The reusable workflow must complete both native-platform jobs before assembly can start.
+  distributions:
+    needs: build
+    permissions:
+      contents: read
+    uses: ./.github/workflows/distribution.yml
+    with:
+      package-artifact-id: ${{ needs.build.outputs.artifact-id }}
+      package-sha256: ${{ needs.build.outputs.package-sha256 }}
+      version: ${{ github.ref_name }}
+
+  # Assembles only verified downloads. Project code still has read-only repository access.
+  assemble:
+    needs: [build, distributions]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    env:
+      VERSION: ${{ github.ref_name }}
+      SHEETFED_PACKAGE_ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
+      SHEETFED_DISTRIBUTION_ARTIFACT_ID: ${{ needs.distributions.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: tested-package
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.distributions.outputs.artifact-id }}
+          path: bundles
+      - name: Check the tested files and assemble the release
+        run: node ci/release/package.js "$VERSION" tested-package tested-package/build-info.json tested-package/test.log bundles
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
         with:
           name: release
           path: release/
           if-no-files-found: error
+          compression-level: 0
           retention-days: 7
 
   # Signs the files and creates the draft. This job does not check out or run any project code.
   draft:
-    needs: build
+    needs: assemble
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -67,7 +124,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release
+          artifact-ids: ${{ needs.assemble.outputs.artifact-id }}
           path: release
       - name: Check every file
         working-directory: release

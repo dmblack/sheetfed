@@ -37,8 +37,12 @@ Do not rewrite the decision in an accepted record. Add a new record that replace
 | [0025](0025-check-that-printed-text-can-be-seen.md) | Check that the printed text can be seen | Accepted (refuse cut off text and text printed over other text); Implemented (details) |
 | [0026](0026-publish-docbook-with-apache-fop.md) | Publish DocBook with Apache FOP | Accepted (DocBook with FOP is the default way to publish; HTML with Chromium stays for now); Implemented (details) |
 | [0027](0027-docbook-xsl-and-fop-not-xsltng.md) | Keep the DocBook XSL stylesheets and FOP for print, not DocBook xslTNG, and need no commercial tools | Accepted |
-| [0028](0028-styles-as-data.md) | Give DocBook styles as data, in the DocBook XSL stylesheets' own terms | Accepted; Implemented, except the JSON Schema |
+| [0028](0028-styles-as-data.md) | Give DocBook styles as data, in the DocBook XSL stylesheets' own terms | Accepted; Implemented. The JSON Schema is completed by 0036 |
 | [0029](0029-where-each-part-is-printed.md) | Give where each part of a DocBook document is printed | Accepted (regions for each part with an id, from FOP's one layout); Implemented (details) |
 | [0030](0030-every-font-is-supplied.md) | Supply every font, and give the fonts, images and glyphs that the pages use | Accepted; Implemented (details) |
 | [0031](0031-release-an-npm-package.md) | Release an npm package, not a binary | Accepted; Implemented. The release workflow has not run on GitHub yet |
-| [0032](0032-self-contained-distributions.md) | Release self-contained distributions for Linux and Windows | Proposed (DocBook tools only, no Chromium). Built, and tested on Linux and on GitHub's Windows runner; not yet released |
+| [0032](0032-self-contained-distributions.md) | Release self-contained distributions for Linux and Windows | Accepted through 0035 (DocBook tools only, no Chromium). Built and tested on Linux and on GitHub's Windows runner; updated release integration awaits a GitHub rehearsal |
+| [0033](0033-refuse-resource-loading-job-styles.md) | Refuse resource-loading DocBook job styles and undeclared generated graphics | Accepted (refuse resource-loading style settings); Implemented (details) |
+| [0034](0034-validate-with-a-final-finisher.md) | Validate delivered PDFs with a final caller-supplied finisher | Accepted (use a final validating finisher); Implemented (helper and documentation) |
+| [0035](0035-require-tested-release-distributions.md) | Require tested npm, Linux and Windows packages in every release | Accepted; Implemented (gates, archive identity and assembly). Complete GitHub release rehearsal pending |
+| [0036](0036-publish-the-supported-input-contract.md) | Publish supported inputs and core/default-markings job schemas | Accepted; Implemented (documentation, packaged schemas and tests) |

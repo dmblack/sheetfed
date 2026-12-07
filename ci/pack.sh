@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes the npm package dist/sheetfed-<version>.tgz from the files in this folder: src/, LICENSE, README.md,
+# Makes the npm package dist/sheetfed-<version>.tgz from the files in this folder: src/, schema/, LICENSE, README.md,
 # CHANGELOG.md and package.json, with the version set.
 #
 # The version is SHEETFED_VERSION if it is set, such as 2026.12.5-rc.1 for a release. Otherwise it is the Git tag
@@ -30,7 +30,7 @@ mkdir -p dist
 rm -f dist/sheetfed-*.tgz
 staging="$(mktemp -d "${TMPDIR:-/tmp}/sheetfed-pack-XXXXXX")"
 trap 'rm -rf "$staging"' EXIT INT TERM
-cp -R src LICENSE README.md package.json "$staging/"
+cp -R src schema LICENSE README.md package.json "$staging/"
 # The changelog is added by make release, so a package made before the first release has none.
 if [ -f CHANGELOG.md ]; then cp CHANGELOG.md "$staging/"; fi
 VERSION="$version" FILE="$staging/package.json" node -e '

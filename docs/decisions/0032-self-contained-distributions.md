@@ -1,6 +1,6 @@
 # 0032: Release self-contained distributions for Linux and Windows
 
-- **Status:** Proposed. Implemented and tested on Linux and on GitHub's Windows Server 2025 runner: the changes in Sheetfed itself, the lock file, both distributions and their inventories. Not yet: an ordinary Windows 10 or 11 computer, folders with spaces in their names, and the release workflow
+- **Status:** Accepted (required release contents confirmed in [0035](0035-require-tested-release-distributions.md)). Implemented and tested on Linux and on GitHub's Windows Server 2025 runner: the changes in Sheetfed itself, the lock file, both distributions and their inventories. Release integration is implemented in 0035 and awaits a complete GitHub rehearsal. Ordinary Windows 10 or 11 computers and folders with spaces still need checking
 - **Date:** 2026-12-05
 - **Changes:** the release contents in [decision 0031](0031-release-an-npm-package.md). Keeps [decision 0003](0003-caller-supplies-dependencies.md) for the package: Sheetfed's code still never looks for its tools.
 

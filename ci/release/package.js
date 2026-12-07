@@ -1,14 +1,18 @@
-// Creates the release files in release/ from an npm package that has already been tested.
-// Usage: node ci/release/package.js <version> <folder with the tested package> <build-info.json> <test log>
+/**
+ * @file Creates release/ from the tested npm package and both tested platform distributions.
+ * @example node ci/release/package.js VERSION tested-package build-info.json test.log bundles
+ */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { extractSection } from './changelog.js'
+import { verifyDistributions } from './distributions.js'
 
-const [version, dist, infoFile, logFile] = process.argv.slice(2)
+const [version, dist, infoFile, logFile, bundles] = process.argv.slice(2)
 assert.match(version ?? '', /^[A-Za-z0-9._-]+$/, 'The version is not valid.')
+assert.ok(bundles, 'Release packaging requires tested Linux and Windows distributions.')
 const info = JSON.parse(readFileSync(infoFile, 'utf8'))
 const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex')
 const git = (...args) => execFileSync('git', args, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()
@@ -25,8 +29,13 @@ assert.equal(packaged.version, version, 'The package does not have the release\'
 const section = extractSection(version)
 assert.ok(section !== null, `CHANGELOG.md has no section for ${version}. Run make release first.`)
 
+/** All artifact identities and archive contents are checked before creating any release output. */
+const commit = git('rev-parse', 'HEAD')
+const distributions = verifyDistributions(join(dist, name), bundles, commit, version)
+
 mkdirSync('release') // Stops if the folder exists, so old files cannot be included.
 copyFileSync(join(dist, name), join('release', name))
+for (const file of readdirSync(bundles)) copyFileSync(join(bundles, file), join('release', file))
 writeFileSync(join('release', 'CHANGELOG.md'), `# Sheetfed ${version}\n\n${section}\n`)
 writeJson('sbom.cdx.json', makeSbom())
 
@@ -34,7 +43,13 @@ const files = readdirSync('release').sort().map((name) => {
   const path = join('release', name)
   return { name, size: readFileSync(path).length, sha256: sha256(path) }
 })
-writeJson('manifest.json', { version, commit: git('rev-parse', 'HEAD'), ...info, files })
+writeJson('manifest.json', {
+  ...info, version, commit, distributions,
+  ...(process.env.SHEETFED_PACKAGE_ARTIFACT_ID && process.env.SHEETFED_DISTRIBUTION_ARTIFACT_ID ? {
+    artifacts: { package: process.env.SHEETFED_PACKAGE_ARTIFACT_ID, distributions: process.env.SHEETFED_DISTRIBUTION_ARTIFACT_ID }
+  } : {}),
+  files
+})
 const sums = readdirSync('release').sort().map((name) => `${sha256(join('release', name))}  ${name}\n`).join('')
 writeFileSync(join('release', 'SHA256SUMS'), sums)
 process.stdout.write(sums)
@@ -92,7 +107,7 @@ function makeSbom() {
         name: 'sheetfed',
         version,
         purl,
-        description: 'Publishes DocBook and HTML documents to checked PDFs. It has no npm dependencies.',
+        description: 'Publishes DocBook and HTML documents to checked PDFs. It has no npm runtime dependencies.',
         hashes: [{ alg: 'SHA-256', content: packageHash }],
         licenses: [{ license: { id: 'MIT' } }],
         externalReferences: [{ type: 'vcs', url: `https://github.com/dmblack/sheetfed/tree/${commit}` }],

@@ -1,4 +1,7 @@
-// Tests the real command. Set SHEETFED to an installed command, such as node_modules/.bin/sheetfed, to test that instead of the source.
+/**
+ * @file Tests the real CLI. SHEETFED selects an installed executable; SHEETFED_MODULE selects packaged JS
+ * run by the current Node, so Windows distribution tests can use their bundled runtime without a shell.
+ */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
@@ -9,7 +12,8 @@ import { after, before, test } from 'node:test'
 
 const browser = process.env.BROWSER
 const [command, ...prefix] = process.env.SHEETFED
-  ? [resolve(process.env.SHEETFED)] : [process.execPath, resolve(import.meta.dirname, '../src/cli.js')]
+  ? [resolve(process.env.SHEETFED)] : [process.execPath, process.env.SHEETFED_MODULE
+    ? resolve(process.env.SHEETFED_MODULE) : resolve(import.meta.dirname, '../src/cli.js')]
 let root
 let temp
 before(() => {
@@ -103,7 +107,8 @@ test('help and version go to standard output', async () => {
   assert.deepEqual([help.code, help.err], [0, ''])
   assert.match(help.out.toString(), /Exit codes/)
   const version = (await run(['--version'])).out.toString()
-  if (process.env.SHEETFED) assert.match(version, /^\S+\n$/)
+  // Both installed executables and packaged modules show their built version, rather than the checkout's label.
+  if (process.env.SHEETFED || process.env.SHEETFED_MODULE) assert.match(version, /^\S+\n$/)
   else assert.equal(version, 'development\n')
 })
 

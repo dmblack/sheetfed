@@ -2,7 +2,7 @@
 
 Publishes a DocBook 5 document to PDF with Apache™ FOP, or an HTML document with headless Chromium™.
 
-It is a thin layer with no npm dependencies. The caller supplies everything else: the publishing tools or browser, document, fonts, stylesheets, layout scripts, attachments and PDF tools. It knows nothing about where the document came from or what it contains.
+It is a thin layer with no npm runtime dependencies. The caller supplies everything else: the publishing tools or browser, document, fonts, stylesheets, layout scripts, attachments and PDF tools. It knows nothing about where the document came from or what it contains.
 
 Sheetfed only publishes. It does not convert source content, or store, archive or otherwise manage documents. See the [mission](docs/mission.md) for its scope and why it exists.
 
@@ -10,7 +10,9 @@ Sheetfed only publishes. It does not convert source content, or store, archive o
 
 ## Install
 
-Each release is an npm package, attached to its [GitHub release](https://github.com/dmblack/sheetfed/releases). It is not on the npm registry. It needs Node 26 or later, and has no dependencies:
+Releases require an npm package plus self-contained Linux x64 and Windows x64 distributions, attached to the same [GitHub release](https://github.com/dmblack/sheetfed/releases). The platform distributions include Node and the DocBook tools and fonts; HTML still needs a caller-supplied Chromium. The updated release workflow awaits its GitHub rehearsal. See [packaging and releasing](docs/releasing.md).
+
+The npm package is not on the npm registry. It needs Node 26 or later, and has no dependencies:
 
 ```sh
 npm install https://github.com/dmblack/sheetfed/releases/download/2026.12.5-rc.1/sheetfed-2026.12.5-rc.1.tgz
@@ -75,11 +77,13 @@ The tools are given in a JSON file. [ci/tools.json](ci/tools.json) has the paths
   - `parameters` are the stylesheets' [parameters](https://docbook.sourceforge.net/release/xsl/current/doc/fo/).
   - `attributeSets` add XSL-FO properties to their attribute sets, and keep the rest.
   - `roles` give XSL-FO properties to an element whose `role` has that word, such as `<phrase role="param">`.
+  - Settings that select additional resources or write files are refused, including bibliography and glossary collections, olink databases, generated graphics and `background-image`. Resource-loading colour functions are refused too. Images must be declared in the document. See [decision 0033](docs/decisions/0033-refuse-resource-loading-job-styles.md).
 - For what data cannot do, the caller can add XSL stylesheets with `--stylesheet <file>`, or `stylesheets` in the library, as paths or bytes. They are imported in order, after `styles`. **An XSL stylesheet is code:** it can read and write any file that the user running Sheetfed can, so it can never be named in the job. Use only stylesheets that you trust. Neither styles nor stylesheets can change the job's page settings, markings or page numbers. Pages of another size are refused.
 - Sheetfed uses the DocBook XSL stylesheets for XSLT 1.0, not their successor xslTNG, whose print output needs a commercial formatter. See [decision 0027](docs/decisions/0027-docbook-xsl-and-fop-not-xsltng.md).
 - `fonts` are added to the tools' fonts, and replace one with the same family, weight and style. A family that the XSL-FO names but that neither supplies is refused, and so is a weight or style of a family that was not supplied. Generic families, such as `serif`, are printed with the Liberation fonts.
 - A part of the document chooses a marking from `markings.pages` with DocBook's `security` attribute: `<chapter security="annex">`. Only the document and the parts directly inside a set, book or part, such as chapters and appendices, start new pages, so only they can have a different marking.
 - Images can be PNG, JPEG, GIF or SVG files in the job folder, named by their path: `<imagedata fileref="images/logo.png"/>`. Each needs an `<alt>`, which screen readers read. An SVG image cannot refer to other files, or have scripts or text of its own. Their hashes are recorded in the metadata. Included files and other files that the document refers to are not supported yet.
+- Before FOP runs, generated image and background references must name one of those supplied document images. This also applies to graphics that a caller stylesheet adds. `xml:base` in the document is refused because it can redirect resource paths; resolve those paths before publishing. The default style does not load external collections, generated icons or draft watermark images.
 - `scripts`, `style`, `allowQuirksMode`, `page.border` and `page.padding` are only for HTML.
 
 ### Where each part is printed
@@ -157,6 +161,8 @@ The core still serves job files, refuses other page requests and limits how long
 ```
 
 Only `document` and `target.type` are required. Unknown fields are errors, so a misspelt `markings` cannot produce an unmarked document.
+
+The [supported-input contract](docs/supported-inputs.md) defines both publishing routes and their validation limits. Packaged JSON Schemas are available as `sheetfed/job.schema.json` for the core API and `sheetfed/default-job.schema.json` for the default markings. Associate them in your editor or validator; `$schema` is not a job field. Schema success is an authoring check; publishing still validates resources, document semantics and engine output. From a checkout, `node examples/check-job.mjs examples/basic/job.json` runs the default profile after `npm ci --ignore-scripts`.
 
 | Field | What it does |
 | --- | --- |
@@ -322,7 +328,7 @@ Scripts can change the layout before printing. They cannot remove the real page 
 
 ## Finishers
 
-Finishers are supplied tools that change the PDF after Chromium prints it. Chromium cannot add attachments, so those need one. Finishers run in order on the printed PDF:
+Finishers are supplied tools that change the PDF after Chromium or FOP prints it. Chromium cannot add attachments, so those need one. Finishers run in order on the printed PDF:
 
 ```js
 { name: 'example', handles: ['attachments'], async run(pdf, job, read, signal) { return pdf } }
@@ -330,10 +336,14 @@ Finishers are supplied tools that change the PDF after Chromium prints it. Chrom
 
 A job with attachments is refused unless a finisher says it handles `attachments`. The publisher checks only that each finisher returns something that looks like a PDF. The finisher must check its own result.
 
+Sheetfed's own content, page and layout checks apply **before finishers run**. A converter can change those properties, including the accessibility tags, markings and page positions. Where the delivered artifact needs checks, put a validating finisher last, after every converter and attachment step. Adding another transformation after that check means its result no longer describes the delivered bytes. See [decision 0034](docs/decisions/0034-validate-with-a-final-finisher.md).
+
 Finishers and policies are code, so a job file cannot name them. Pass them to the library, or use `--finish module.js` with the finisher as the module's default export. Repeat the option to add more.
 
 - `examples/finishers/attachments.js` exports a function that takes `PDFDocument` from pdf-lib.
-- `examples/finishers/command.js` exports `external`, which wraps any command-line PDF tool.
+- `examples/finishers/command.js` exports `external`, which wraps a command-line PDF converter, and `validation`, which wraps a final check. Both take a `name` and a `command` function returning `[executable, ...arguments]`. For conversion, the function receives `(input, output, job)`; for validation, `(input, job)`.
+
+The validation command must leave its input unchanged and exit non-zero if any requested check fails. The helper refuses failures or changed input, cleans up its temporary files, and returns the original PDF bytes on success. A validator that reports problems only in its output needs an adapter that gives a failure exit code. The caller chooses which properties and, for PDF/A, which profile the final tool must check.
 
 PDF/A is outside Sheetfed's scope. Callers who need it can supply a finisher, and are responsible for checking the result. See [decision 0008](docs/decisions/0008-finishers-and-pdfa.md).
 
@@ -373,7 +383,7 @@ Treat byte-identical output as something to test for a fixed setup. Compare the 
 
 ## Test
 
-The tests need Poppler (`pdftotext`, `pdftoppm`, `pdfinfo` and `pdffonts`) on the `PATH`, a browser in `BROWSER`, and the DocBook tools and their fonts in a tools file, `FOP_TOOLS`. They use no other paths on the computer, so they can run on other platforms with other tools.
+The tests need the locked development dependencies (`npm ci --ignore-scripts`), Poppler (`pdftotext`, `pdftoppm`, `pdfinfo` and `pdffonts`) on the `PATH`, a browser in `BROWSER`, and the DocBook tools and their fonts in a tools file, `FOP_TOOLS`. Ajv and ajv-formats test the authoring schemas; they are not runtime dependencies. Tool paths come from those settings, so the tests can run on other platforms with other tools.
 
 ```sh
 BROWSER=/usr/bin/chromium FOP_TOOLS=ci/tools.json npm test
@@ -400,7 +410,7 @@ The tests cover the command, library, content check, page layout and DocBook pub
 
 **Develop:** run directly from source; there is no build step. Run `npm test` with each supported browser. `make help` lists shortcuts for testing, packaging and releasing.
 
-**Package:** `npm run pack` makes the npm package, `dist/sheetfed-<version>.tgz`, of `src/`, `LICENSE`, `README.md` and `package.json`. It is about 0.1 MB. To test it as a user would install it:
+**Package:** `npm run pack` makes the npm package, `dist/sheetfed-<version>.tgz`, of `src/`, `schema/`, `LICENSE`, `README.md` and `package.json`, plus the changelog when present. It is about 0.1 MB. To test it as a user would install it:
 
 ```sh
 npm install --prefix /tmp/sheetfed-installed --offline dist/sheetfed-*.tgz

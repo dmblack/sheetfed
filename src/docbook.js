@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { BASE_XSL } from './docbook/base.js'
 import { postScriptName } from './docbook/fonts.js'
 import { checkImage, IMAGE_PATH, imageType } from './docbook/images.js'
+import { checkFoResources } from './docbook/resources.js'
 import { checkNames, INLINE, NAMES_XSL, readNames, readStyles, roleTemplates, stylesXsl } from './docbook/styles.js'
 import { addTurnedPageMasters, decode, findBrokenReferences, readExpectedText, readLaidOutPages, readXml, removeLostDestinations, retargetReferences } from './fo.js'
 import { fontWeight } from './fop.js'
@@ -110,6 +111,8 @@ export async function publishDocBook(job, { tools, read, marks, signal, layout =
     fo = `${fo.slice(0, end)}<fo:block id="${document.endId}"/>${fo.slice(end)}`
     refuseAll('Some page numbers or links refer to an id that is not in the document', findBrokenReferences(fo))
     fo = replaceGenericFamilies(fo)
+    /** Check all generated graphics before FOP has a chance to open them. */
+    checkFoResources(fo, document.images, `${pathToFileURL(file('document')).href}/`)
     await writeFile(file('document.fo'), fo)
 
     // FOP is given the job's fonts and the tools' fonts, and no others, so that every font in the PDF is one that
@@ -298,6 +301,8 @@ function prepareDocument(source, marks) {
           throw new JobError('The document must be DocBook 5: its first element must be a book, article or another part of a document, in the namespace http://docbook.org/ns/docbook.')
         }
         if (namespace === XINCLUDE) problems.push(`<${name}> includes another file, which is not supported yet. Include it before publishing.`)
+        /** A changed XML base can redirect a staged image or a stylesheet's document() call. */
+        if (attributes['xml:base'] !== undefined) problems.push(`<${name}> has xml:base, which can redirect resource loading. Resolve resource paths before publishing.`)
         if (namespace === DOCBOOK && ['videodata', 'audiodata', 'textdata'].includes(local) && (attributes.fileref || attributes.entityref)) {
           problems.push(`<${name}> refers to ${attributes.fileref ?? attributes.entityref}. Only images can be in the document.`)
         }

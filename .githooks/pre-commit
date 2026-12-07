@@ -40,6 +40,11 @@ git checkout-index --all --prefix="$snapshot/"
 cd "$snapshot"
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
 
+# Install the staged lockfile's development validators from the cache populated by npm ci in the checkout.
+# Lifecycle scripts stay disabled, and a commit hook does not fetch dependencies from the network.
+npm ci --offline --include=dev --ignore-scripts --no-audit --no-fund >&2 \
+  || stop 'test dependencies are not cached. Run npm ci --ignore-scripts in the checkout first.'
+
 for browser in $browsers; do
   printf 'Testing the commit with %s\n' "$browser" >&2
   BROWSER="$browser" FOP_TOOLS="$tools" node --test --test-timeout=30000 --test-reporter=dot >&2 || stop "tests failed with $browser."

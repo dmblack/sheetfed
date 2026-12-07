@@ -2,7 +2,7 @@
 
 Complete every item before tagging a release candidate. An unticked item is unfinished or has not been checked for this candidate.
 
-The first candidate waits for the self-contained distributions for Linux and Windows ([decision 0032](decisions/0032-self-contained-distributions.md)). Preparing it showed that Sheetfed had been tested only with Debian's tools, and that a user without them had to find about ten things, at versions it was not tested with.
+Every release requires the npm package and tested Linux x64 and Windows x64 distributions, with both inventories ([decisions 0032](decisions/0032-self-contained-distributions.md) and [0035](decisions/0035-require-tested-release-distributions.md)). The first candidate still needs the complete release workflow rehearsed on GitHub.
 
 ## Decide
 
@@ -25,10 +25,11 @@ The first candidate waits for the self-contained distributions for Linux and Win
 
 ## Publish
 
-- [x] Release workflow built and rehearsed locally (rehearsed again for the npm package)
+- [x] Release contents agreed: npm, Linux x64 and Windows x64 packages, plus both inventories
+- [ ] Updated release workflow rehearsed locally with all three packages
 - [ ] Release workflow reviewed, and tested on GitHub with a draft release
 - [ ] The package has our licence, and the release has its SHA-256 hash and an SBOM of its whole surface
 - [ ] Each distribution has the licence and notice files of every part, and an inventory with each file's hash, each part's version, licence and source, and what it needs from the operating system
 - [ ] Signed build provenance can be verified
-- [ ] The downloaded package, not a local one, has been installed and tested on a clean machine
+- [ ] Downloaded npm package and both distributions have been tested on clean machines with their declared prerequisites
 - [ ] Previous release or rollback plan recorded

@@ -1,5 +1,4 @@
-// Sheetfed's default house style for DocBook, given to Saxon as base.xsl. It is kept here, not in its own file, so
-// that it is built into the single-file binary.
+/** Sheetfed's default DocBook house style and resource defaults, imported before trusted caller stylesheets. */
 export const BASE_XSL = `<?xml version="1.0" encoding="UTF-8"?>
 <!--
   Sheetfed's default house style for DocBook, on top of the DocBook XSL stylesheets. The job's styles are imported
@@ -23,5 +22,16 @@ export const BASE_XSL = `<?xml version="1.0" encoding="UTF-8"?>
   <!-- PDF bookmarks and FOP's other features. -->
   <xsl:param name="fop1.extensions">1</xsl:param>
   <xsl:param name="ulink.show">0</xsl:param>
+  <!-- Upstream defaults can fetch a bibliography or load generated graphics. Jobs supply their images explicitly.
+       Declarative styles cannot change these settings; trusted caller stylesheets can override them. -->
+  <xsl:param name="bibliography.collection"/>
+  <xsl:param name="glossary.collection"/>
+  <xsl:param name="target.database.document"/>
+  <xsl:param name="collect.xref.targets">no</xsl:param>
+  <xsl:param name="admon.graphics">0</xsl:param>
+  <xsl:param name="callout.graphics">0</xsl:param>
+  <xsl:param name="draft.watermark.image"/>
+  <xsl:param name="highlight.source">0</xsl:param>
+  <xsl:param name="use.extensions">0</xsl:param>
 </xsl:stylesheet>
 `

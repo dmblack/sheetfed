@@ -1,6 +1,6 @@
 # 0028: Give DocBook styles as data, in the DocBook XSL stylesheets' own terms
 
-- **Status:** Accepted; Implemented, except the JSON Schema (proposal 5)
+- **Status:** Accepted; Implemented. The JSON Schema (item 5) is completed by [0036](0036-publish-the-supported-input-contract.md); the original implementation notes below predate that work
 - **Date:** 2026-12-04
 
 ## Context

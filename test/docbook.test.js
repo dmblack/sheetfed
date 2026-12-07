@@ -7,6 +7,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { createServer } from 'node:http'
 import { deflateSync } from 'node:zlib'
 import { after, before, test } from 'node:test'
 import { readToolsFile } from '../src/fop.js'
@@ -360,6 +362,86 @@ test('styles that the DocBook XSL stylesheets do not have, or that Sheetfed sets
   // FOP refuses properties that do not exist and values it cannot use.
   await assert.rejects(styled({ roles: { phrase: { a: { colour: 'red' } } } }), /Invalid property encountered on "fo:inline": colour/)
   await assert.rejects(styled({ attributeSets: { 'section.title.level1.properties': { 'font-size': 'huge' } } }), /Invalid property value[^]*huge/)
+})
+
+/** Refuses the reproduced outside-root bibliography before any publishing tool is started. */
+test('a job cannot load an outside bibliography through declarative styles', async () => {
+  const confined = join(root, 'confined-bibliography')
+  mkdirSync(confined)
+  const outside = join(root, 'outside-collection.xml')
+  writeFileSync(outside, '<bibliography xmlns="http://docbook.org/ns/docbook"><biblioentry xml:id="outside"><title>Outside marker</title></biblioentry></bibliography>')
+  writeFileSync(join(confined, 'document.xml'), article('<para>Inside.</para><bibliography><title>References</title><biblioentry xml:id="outside"><title/></biblioentry></bibliography>'))
+  let started = false
+  const tracked = {
+    ...tools,
+    /** Records whether the failure occurred before the first external tool call. */
+    versions(signal) { started = true; return tools.versions(signal) }
+  }
+  await assert.rejects(run({
+    document: 'document.xml', target: { type: 'pdf' },
+    styles: { parameters: { 'bibliography.collection': pathToFileURL(outside).href } }
+  }, { root: confined, fop: tracked }), (error) => error instanceof JobError
+    && /styles\.parameters\.bibliography\.collection[^]*cannot be set in job styles/.test(error.message))
+  assert.equal(started, false)
+})
+
+/** Overrides an upstream network default and verifies the server is never contacted by the job. */
+test('upstream bibliography defaults cannot make a job fetch an external collection', async () => {
+  let requests = 0
+  /** A local collection makes any accidental resource fetch observable without external network access. */
+  const server = createServer((request, response) => {
+    requests += 1
+    response.setHeader('Content-Type', 'application/xml')
+    response.end('<bibliography xmlns="http://docbook.org/ns/docbook"><biblioentry xml:id="default"><title>Fetched default marker</title></biblioentry></bibliography>')
+  })
+  /** Wait until the test collection is available before starting the publisher. */
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    const collection = `http://127.0.0.1:${server.address().port}/collection.xml`
+    const upstream = style('upstream-default.xsl', `<xsl:import href="${pathToFileURL(tools.stylesheet).href}"/><xsl:param name="bibliography.collection">${collection}</xsl:param>`)
+    const input = job(article('<para>Inside.</para><bibliography><title>References</title><biblioentry xml:id="default"><title/></biblioentry></bibliography>'))
+    await assert.rejects(run(input, { fop: { ...tools, stylesheet: upstream } }),
+      (error) => error instanceof JobError && /No bibliography entry: default/.test(error.message))
+    assert.equal(requests, 0)
+  } finally {
+    /** Release the collection server even if publishing or the assertion fails. */
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))
+  }
+})
+
+/** Keeps the explicit caller-code boundary: a trusted stylesheet may still read an external collection. */
+test('a trusted caller stylesheet can explicitly supply a bibliography collection', async () => {
+  const confined = join(root, 'trusted-bibliography')
+  mkdirSync(confined)
+  const outside = join(root, 'trusted-collection.xml')
+  writeFileSync(outside, '<bibliography xmlns="http://docbook.org/ns/docbook"><biblioentry xml:id="trusted"><title>Trusted collection marker</title></biblioentry></bibliography>')
+  writeFileSync(join(confined, 'document.xml'), article('<para>Inside.</para><bibliography><title>References</title><biblioentry xml:id="trusted"><title/></biblioentry></bibliography>'))
+  const pdf = await run({ document: 'document.xml', target: { type: 'pdf' } }, {
+    root: confined,
+    stylesheets: [style('trusted-collection.xsl', `<xsl:param name="bibliography.collection">${pathToFileURL(outside).href}</xsl:param>`)]
+  })
+  assert.match(pages(pdf).join(''), /Trusted collection marker/)
+})
+
+/** Stops transformed graphics before FOP can load them, even when a stylesheet emits the reference. */
+test('generated graphics must refer to an image supplied by the document', async () => {
+  let formatted = false
+  const tracked = {
+    ...tools,
+    /** Records whether an undeclared resource reached the formatter. */
+    layout(...args) { formatted = true; return tools.layout(...args) }
+  }
+  await assert.rejects(run(job(article('<para>Inside.</para>')), {
+    fop: tracked,
+    stylesheets: [style('outside-graphic.xsl', '<xsl:template match="d:para"><fo:block><fo:external-graphic src="../outside.svg"/></fo:block></xsl:template>')]
+  }), (error) => error instanceof JobError && /not an image supplied by the document/.test(error.message))
+  assert.equal(formatted, false)
+})
+
+/** Refuses base-URI redirection before it can change how a staged image or collection is resolved. */
+test('a document cannot redirect its resource base with xml:base', async () => {
+  await assert.rejects(run(job(article('<para xml:base="file:///outside/">Inside.</para>'))),
+    (error) => error instanceof JobError && /has xml:base[^]*Resolve resource paths before publishing/.test(error.message))
 })
 
 // A PNG image of one colour, made without a library.
