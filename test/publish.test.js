@@ -27,6 +27,36 @@ const job = (body, extra = {}, head) => {
 const run = (input, options = {}) => publish(input, { browser, root, policies: [], ...options })
 const pages = (pdf) => execFileSync('pdftotext', ['-eol', 'unix', '-layout', '-', '-'], { input: pdf }).toString().split('\f').slice(0, -1)
 
+/**
+ * Supplies a fast CDP connection backed by an already checked PDF, without process startup or shutdown delays.
+ * @param {Buffer} pdf Valid bytes prepared outside any measured timeout region.
+ * @param {object} [options] Controlled connection behavior for the test.
+ * @param {string} [options.stuck] CDP method whose response never settles.
+ * @param {function(): void} [options.onClose] Records that the publisher closed its supplied connection.
+ * @returns {function(): Promise<object>} Caller-supplied browser factory with immediate cleanup.
+ */
+function fakeBrowser(pdf, { stuck, onClose } = {}) {
+  /** Each publishing attempt owns its listeners and connection state, as a real browser connection does. */
+  return async () => {
+    const events = new Map()
+    const evaluated = { pages: [], problems: [], links: [], notes: 0, length: 0 }
+    return {
+      /** Registers the page events used by the normal publishing path. */
+      on(name, listener) { events.set(name, listener) },
+      /** Records cleanup without imposing an external process's shutdown time on the test. */
+      async close() { onClose?.() },
+      /** Resolves the tested CDP responses, or deliberately leaves the selected method pending. */
+      async send(method) {
+        if (method === stuck) return new Promise(() => {})
+        if (method === 'Page.navigate') setImmediate(() => events.get('Page.loadEventFired')())
+        if (method === 'Runtime.evaluate') return { result: { value: evaluated } }
+        if (method === 'Page.printToPDF') return { data: pdf.toString('base64') }
+        return {}
+      }
+    }
+  }
+}
+
 test('the environment policy only limits markings when it is on', () => {
   const check = (markings, env, strict) => environmentPolicy({ env, strict })({ markings })
   const env = { STRICT_MARKINGS: '1', CLASSIFICATION: 'OFFICIAL | SECRET', DLM: 'Legal' }
@@ -302,22 +332,10 @@ test('rejects invalid jobs', async () => {
 })
 
 test('any connection can be supplied, and it is always closed', async () => {
-  const events = new Map()
   const real = await run(job('<p>'))
-  let evaluated
   let closed = 0
-  const fake = (stuck) => async () => ({
-    on: (name, listener) => events.set(name, listener),
-    close: async () => { closed += 1 },
-    send: async (method) => {
-      if (method === stuck) return new Promise(() => {})
-      if (method === 'Page.navigate') setImmediate(() => events.get('Page.loadEventFired')())
-      if (method === 'Runtime.evaluate') return { result: { value: evaluated } }
-      if (method === 'Page.printToPDF') return { data: real.toString('base64') }
-      return {}
-    }
-  })
-  evaluated = { pages: [], problems: [], links: [], notes: 0, length: 0 }
+  /** Counts closure independently for each connection, including the one deliberately stuck while printing. */
+  const fake = (stuck) => fakeBrowser(real, { stuck, onClose: () => { closed += 1 } })
   // Sheetfed adds its metadata to the end of whatever the connection printed.
   const fromFake = await run(job('<p>'), { browser: fake() })
   assert.ok(fromFake.subarray(0, real.length).equals(real))
@@ -360,16 +378,38 @@ test('turning scripts off does not change how the document looks', async () => {
 })
 
 test('the time limit covers policies, connecting and finishers', async () => {
+  /** Prepare valid output before measuring deadlines; the connection itself has immediate cleanup. */
+  const real = await run(job('<p>'))
+  const supplied = fakeBrowser(real)
   const never = () => new Promise(() => {})
+  /** Checks the existing wall-clock bound, including the documented short grace for uncooperative work. */
   const timesOut = async (options, limit = 300) => {
     const start = Date.now()
-    await assert.rejects(run(job('<p>'), { timeout: limit, ...options }), /timed out after/)
+    let timeoutError
+    await assert.rejects(run(job('<p>'), { browser: supplied, timeout: limit, ...options }), (error) => {
+      assert.match(error.message, /timed out after/)
+      timeoutError = error
+      return true
+    })
     assert.ok(Date.now() - start < limit + 4000)
+    return timeoutError
   }
   await timesOut({ policies: [never] })
   await timesOut({ browser: never })
-  const finisher = { name: 'stuck', run: never }
-  await timesOut({ finishers: [finisher] }, 3000)
+  let entered = false
+  let stopped
+  const finisher = {
+    name: 'stuck',
+    /** Records entry and the publisher's abort reason while deliberately refusing to settle. */
+    run(pdf, copy, read, signal) {
+      entered = true
+      signal.addEventListener('abort', () => { stopped = signal.reason }, { once: true })
+      return never()
+    }
+  }
+  const refusal = await timesOut({ finishers: [finisher] }, 3000)
+  assert.ok(entered, 'The deadline test must reach the stuck finisher.')
+  assert.equal(stopped, refusal, 'The finisher must receive the same timeout reason as the caller.')
 
   // A browser that connects too late must still be closed.
   let closed = false
@@ -382,15 +422,23 @@ test('the time limit covers policies, connecting and finishers', async () => {
   assert.ok(closed)
 
   // Work that can be stopped is told why, and gets time to clean up.
+  let politeEntered = false
+  let politeReason
   let cleaned = false
   const polite = {
     name: 'polite',
-    run: (pdf, copy, read, signal) => new Promise((_, reject) => signal.addEventListener('abort', () => {
-      setTimeout(() => { cleaned = /timed out/.test(signal.reason.message); reject(new Error('stopped')) }, 200)
-    }))
+    /** Settles only after cancellation and a short cleanup, preserving the original timeout diagnosis. */
+    run(pdf, copy, read, signal) {
+      politeEntered = true
+      return new Promise((_, reject) => signal.addEventListener('abort', () => {
+        politeReason = signal.reason
+        setTimeout(() => { cleaned = /timed out/.test(signal.reason.message); reject(new Error('stopped')) }, 200)
+      }, { once: true }))
+    }
   }
-  // Long enough to reach the finisher on a slow computer, which the time limit must then stop.
-  await timesOut({ finishers: [polite] }, 10000)
+  const politeRefusal = await timesOut({ finishers: [polite] }, 1000)
+  assert.ok(politeEntered, 'The deadline test must reach the cooperative finisher.')
+  assert.equal(politeReason, politeRefusal)
   assert.ok(cleaned)
   for (const timeout of [0, -1, NaN, '5']) await assert.rejects(run(job('<p>'), { timeout }), /timeout must be/)
 })
