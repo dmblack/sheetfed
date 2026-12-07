@@ -1,0 +1,59 @@
+name: CI
+
+# GitHub runs the tests only when a release is being prepared: on pull requests to main, which main's
+# protection requires, or when started by hand. Release tags run the same tests in release.yml.
+# Pushes to development are not tested here, so run the tests locally first.
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release-rehearsal:
+        description: Rehearse the full release pipeline without creating a tag or release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # Ordinary CI can supersede older tests without cancelling a release rehearsal on the same branch.
+  group: ci-${{ github.ref }}-${{ inputs.release-rehearsal && 'rehearsal' || 'test' }}
+  cancel-in-progress: ${{ !inputs.release-rehearsal }}
+
+jobs:
+  # The normal required test remains unchanged for every pull request and ordinary manual run.
+  test:
+    # A skipped rehearsal placeholder must never satisfy the required status named test.
+    name: ${{ github.event_name == 'workflow_dispatch' && inputs.release-rehearsal && 'ordinary-tests-not-requested' || 'test' }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.release-rehearsal) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the test image
+        run: docker build --pull -f ci/Dockerfile -t sheetfed-ci .
+      # Chromium's sandbox needs user namespaces, which Docker's default seccomp filter and
+      # AppArmor profile both block. These settings are only for this temporary
+      # machine and test container. Do not copy them to production. See decision 0012.
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Test the source and the installed package with both browsers
+        run: >
+          docker run --rm --init --network=none --shm-size=1g
+          --cap-drop=ALL --security-opt=no-new-privileges
+          --security-opt=seccomp=unconfined --security-opt=apparmor=unconfined
+          sheetfed-ci
+
+  # Bootstrap rehearsals before release.yml reaches main, using the same reusable pipeline and no release writes.
+  release-rehearsal:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.release-rehearsal }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release-build.yml
+    with:
+      rehearsal: true

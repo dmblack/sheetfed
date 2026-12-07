@@ -1,0 +1,187 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "Authoring contract for JSON jobs. File access, supplied tools, document contents and final output still require runtime validation. Relative references are resolved from these packaged schema files; no remote schema download is needed.",
+  "title": "Sheetfed job",
+  "description": "A DocBook or HTML publishing job. This core schema leaves markings to the caller's replaceable marking function. Use default-job.schema.json for the default CLI markings.",
+  "type": "object",
+  "required": ["document", "target"],
+  "additionalProperties": false,
+  "properties": {
+    "document": { "$ref": "#/$defs/text", "description": "Document filename. A case-insensitive .xml or .dbk suffix selects DocBook; every other suffix selects HTML." },
+    "allowQuirksMode": { "type": "boolean", "description": "HTML only: allow a document that Chromium lays out in quirks mode. Omitted means false." },
+    "metadata": { "enum": ["full", "minimal"], "default": "full", "description": "Amount of publishing metadata recorded in the PDF." },
+    "fonts": { "type": "array", "items": { "$ref": "#/$defs/font" }, "description": "Font files supplied by name before layout." },
+    "styles": { "description": "HTML uses CSS filenames; DocBook uses declarative parameters, attribute sets and roles. The document suffix selects the form." },
+    "style": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z][A-Za-z0-9]*$" },
+      "additionalProperties": { "$ref": "#/$defs/text" },
+      "description": "HTML only: CSS variable values, with camelCase names converted to kebab-case."
+    },
+    "scripts": { "$ref": "#/$defs/paths", "description": "HTML scripts run in order. DocBook accepts an empty list but no scripts." },
+    "page": { "$ref": "#/$defs/page" },
+    "markings": { "type": "object", "description": "Opaque data for the caller's marking function. The default-markings profile describes classification, handling and pages." },
+    "target": { "$ref": "#/$defs/target" }
+  },
+  "if": {
+    "$comment": "Match the runtime's document-suffix dispatch without changing filename rules.",
+    "properties": { "document": { "type": "string", "pattern": "\\.([xX][mM][lL]|[dD][bB][kK])$" } },
+    "required": ["document"]
+  },
+  "then": {
+    "$comment": "DocBook-specific field combinations. Detailed lengths, stylesheet names and image rules are checked while publishing.",
+    "properties": {
+      "styles": { "$ref": "#/$defs/docbookStyles" },
+      "style": false,
+      "allowQuirksMode": false,
+      "scripts": { "type": "array", "maxItems": 0 },
+      "page": { "type": "object", "properties": { "border": false, "padding": false } },
+      "fonts": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "weight": { "enum": ["normal", "bold", "100", "200", "300", "400", "500", "600", "700", "800", "900"] },
+            "style": { "enum": ["normal", "italic", "oblique"] }
+          }
+        }
+      }
+    }
+  },
+  "else": {
+    "$comment": "HTML-specific field combinations. Chromium determines which CSS values and fonts can render.",
+    "properties": {
+      "styles": { "$ref": "#/$defs/paths" },
+      "page": { "type": "object", "properties": { "parts": false } }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "pattern": "\\S", "description": "Text containing at least one non-whitespace character." },
+    "paths": { "type": "array", "items": { "$ref": "#/$defs/text" }, "description": "Filenames read from the job root or supplied by the caller. Existence and containment are checked at runtime." },
+    "font": {
+      "type": "object", "required": ["family", "source"], "additionalProperties": false,
+      "properties": {
+        "family": { "$ref": "#/$defs/text", "description": "Font family used by the document's styles." },
+        "source": { "$ref": "#/$defs/text", "description": "Font filename, read with the job's file reader." },
+        "weight": { "$ref": "#/$defs/text", "default": "normal", "description": "HTML font weight; DocBook restricts this to normal, bold or 100 through 900 in steps of 100." },
+        "style": { "$ref": "#/$defs/text", "default": "normal", "description": "HTML font style; DocBook accepts normal, italic or oblique." }
+      }
+    },
+    "pageValue": { "type": "string", "pattern": "^[A-Za-z0-9_.#%(), -]+$", "description": "Page setting syntax accepted by the job reader. Engine-specific interpretation is checked while publishing." },
+    "page": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "size": { "$ref": "#/$defs/pageValue", "description": "Named size or dimensions. DocBook defaults to Letter; HTML retains document page rules when omitted. See the supported-input contract for DocBook units and names." },
+        "orientation": { "enum": ["portrait", "landscape"], "description": "Page orientation. An orientation in size is also interpreted by the engine." },
+        "margins": { "$ref": "#/$defs/pageValue", "description": "Page margins. DocBook defaults to 0.4in and needs one to four non-negative lengths with units; HTML retains document page rules when omitted." },
+        "border": { "$ref": "#/$defs/pageValue", "description": "HTML page border." },
+        "padding": { "$ref": "#/$defs/pageValue", "description": "HTML page padding." },
+        "numbers": { "type": "boolean", "default": false, "description": "Print page numbers." },
+        "parts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object", "required": ["orientation"], "additionalProperties": false,
+            "properties": { "orientation": { "enum": ["portrait", "landscape"] } }
+          },
+          "description": "DocBook only: orientations by xml:id of components that start pages. IDs and placement are checked against the document."
+        }
+      }
+    },
+    "target": {
+      "type": "object", "required": ["type"], "additionalProperties": false,
+      "properties": {
+        "type": { "const": "pdf", "description": "The supported output format." },
+        "date": {
+          "type": "string", "format": "date-time",
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+          "description": "Real calendar date in UTC with whole seconds, for example 2026-12-01T00:00:00Z. Runtime always checks the calendar; schema validators should enable date-time assertions."
+        },
+        "attachments": {
+          "type": "array", "items": { "$ref": "#/$defs/attachment" },
+          "description": "Files to embed with a caller-supplied finisher. Names must be unique; runtime checks uniqueness by name, not whole-object equality."
+        }
+      }
+    },
+    "attachment": {
+      "type": "object", "required": ["name", "source"], "additionalProperties": false,
+      "properties": {
+        "name": { "$ref": "#/$defs/text", "description": "Unique attachment name in the output PDF." },
+        "source": { "$ref": "#/$defs/text", "description": "Attachment filename, read with the job's file reader." },
+        "mediaType": { "$ref": "#/$defs/text", "description": "Optional media type for the finisher." },
+        "description": { "$ref": "#/$defs/text", "description": "Optional attachment description." }
+      }
+    },
+    "styleValue": {
+      "$comment": "JSON Schema counts Unicode code points for maxLength. Runtime additionally enforces the existing 1,000 UTF-16-code-unit limit. Resource functions are refused case-insensitively, as at runtime.",
+      "anyOf": [
+        { "type": "number" },
+        { "type": "boolean" },
+        {
+          "type": "string", "maxLength": 1000,
+          "allOf": [
+            { "not": { "pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\ud800-\\udfff]" } },
+            { "not": { "pattern": "\\b(?:[uU][rR][lL]|[rR][gG][bB]-[iI][cC][cC]|[rR][gG][bB]-[nN][aA][mM][eE][dD]-[cC][oO][lL][oO][rR])\\s*\\(" } }
+          ]
+        }
+      ],
+      "description": "Literal text, a finite JSON number or a boolean (converted to 1 or 0). Not an XPath expression."
+    },
+    "foProperties": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)*$",
+        "not": { "enum": ["background", "background-image", "src"] }
+      },
+      "additionalProperties": { "$ref": "#/$defs/styleValue" },
+      "description": "XSL-FO properties. Resource-loading properties are refused; FOP checks actual property support and value semantics."
+    },
+    "docbookStyles": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "parameters": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$",
+            "not": {
+              "enum": [
+                "admon.graphics", "admon.graphics.path", "admon.graphics.extension", "base.dir", "bibliography.collection",
+                "callout.graphics", "callout.graphics.path", "callout.graphics.extension", "collect.xref.targets",
+                "draft.watermark.image", "glossary.collection", "graphic.default.extension", "highlight.source",
+                "highlight.xslthl.config", "img.src.path", "keep.relative.image.uris", "l10n.xml", "local.l10n.xml",
+                "target.database.document", "targets.filename", "textinsert.extension", "use.extensions"
+              ]
+            }
+          },
+          "additionalProperties": { "$ref": "#/$defs/styleValue" },
+          "description": "Literal DocBook XSL parameters. Available names and parameters reserved for job page settings are checked against the supplied stylesheets at runtime."
+        },
+        "attributeSets": {
+          "type": "object", "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$" },
+          "additionalProperties": { "$ref": "#/$defs/foProperties" },
+          "description": "XSL-FO properties merged with named attribute sets. Available sets depend on the caller's DocBook XSL stylesheets."
+        },
+        "roles": {
+          "type": "object",
+          "propertyNames": {
+            "enum": [
+              "abbrev", "acronym", "application", "citation", "citetitle", "code", "command", "computeroutput", "email",
+              "emphasis", "envar", "filename", "firstterm", "foreignphrase", "function", "guibutton", "guiicon", "guilabel",
+              "guimenu", "guimenuitem", "guisubmenu", "hardware", "keycap", "keycombo", "keysym", "link", "literal", "markup",
+              "option", "optional", "parameter", "phrase", "productname", "prompt", "property", "quote", "replaceable", "subscript",
+              "superscript", "symbol", "systemitem", "tag", "type", "uri", "userinput", "varname", "wordasword", "xref",
+              "abstract", "address", "blockquote", "caution", "epigraph", "example", "figure", "formalpara", "important",
+              "informalexample", "informalfigure", "informaltable", "itemizedlist", "literallayout", "note", "orderedlist", "para",
+              "procedure", "programlisting", "screen", "sect1", "sect2", "sect3", "sect4", "sect5", "section", "sidebar", "simpara",
+              "simplelist", "table", "tip", "variablelist", "warning"
+            ]
+          },
+          "additionalProperties": {
+            "type": "object", "propertyNames": { "pattern": "^[A-Za-z0-9_.:-]+$" },
+            "additionalProperties": { "$ref": "#/$defs/foProperties" }
+          },
+          "description": "Properties by supported DocBook element and individual role token. Other elements need a trusted caller stylesheet."
+        }
+      }
+    }
+  }
+}

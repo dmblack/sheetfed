@@ -1,0 +1,113 @@
+{
+  "about": "Every file that the self-contained distributions are made from: where it comes from, its SHA-256 hash, its version and its licence. ci/distribution/build.js downloads only these files, and refuses one whose hash does not match. See docs/decisions/0032-self-contained-distributions.md.",
+  "platforms": ["linux-x64", "win-x64"],
+  "parts": [
+    {
+      "name": "node",
+      "title": "Node.js",
+      "version": "26.14.0",
+      "licence": { "id": "MIT" },
+      "website": "https://nodejs.org/",
+      "purl": "pkg:generic/nodejs/node@26.14.0",
+      "files": {
+        "linux-x64": [{ "url": "https://nodejs.org/dist/v26.14.0/node-v26.14.0-linux-x64.tar.xz", "sha256": "9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1" }],
+        "win-x64": [{ "url": "https://nodejs.org/dist/v26.14.0/node-v26.14.0-win-x64.zip", "sha256": "3a86e25cddbf8d669289f91130c59ba6b0d4a0f4726a5a1d85f26ea50806920c" }]
+      }
+    },
+    {
+      "name": "java",
+      "title": "Eclipse Temurin JRE",
+      "version": "21.0.13.1+2",
+      "licence": { "id": "GPL-2.0-only WITH Classpath-exception-2.0" },
+      "website": "https://adoptium.net/",
+      "purl": "pkg:generic/adoptium/temurin-jre@21.0.13.1%2B2",
+      "files": {
+        "linux-x64": [{ "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_linux_hotspot_21.0.13.1_2.tar.gz", "sha256": "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0" }],
+        "win-x64": [{ "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_windows_hotspot_21.0.13.1_2.zip", "sha256": "e15ee1e54a5a3b38027a09cedfa87bc3348d7dd3ce50866dd3d9671d7fffc6c1" }]
+      }
+    },
+    {
+      "name": "fop",
+      "title": "Apache FOP, with its libraries",
+      "version": "2.10",
+      "licence": { "id": "Apache-2.0" },
+      "website": "https://xmlgraphics.apache.org/fop/",
+      "purl": "pkg:maven/org.apache.xmlgraphics/fop@2.10",
+      "files": {
+        "any": [{ "url": "https://archive.apache.org/dist/xmlgraphics/fop/binaries/fop-2.10-bin.tar.gz", "sha256": "f9bd842a349ac35914a13eed97fb6bfa66361c24350cd1182c0aaa0de98d0cff" }]
+      }
+    },
+    {
+      "name": "saxon",
+      "title": "Saxon HE",
+      "version": "9.9.1-8",
+      "licence": { "id": "MPL-2.0" },
+      "website": "https://www.saxonica.com/",
+      "purl": "pkg:maven/net.sf.saxon/Saxon-HE@9.9.1-8",
+      "files": {
+        "any": [
+          { "url": "https://repo1.maven.org/maven2/net/sf/saxon/Saxon-HE/9.9.1-8/Saxon-HE-9.9.1-8.jar", "sha256": "504ad5c71b55a3fd04c5609419b5e51d51b419f26628b4b6254c38766487abdf" },
+          { "url": "https://www.mozilla.org/media/MPL/2.0/index.txt", "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04", "name": "MPL-2.0.txt" }
+        ]
+      }
+    },
+    {
+      "name": "jing",
+      "title": "Jing",
+      "version": "20241231",
+      "licence": { "id": "BSD-3-Clause" },
+      "website": "https://relaxng.org/jclark/jing.html",
+      "purl": "pkg:maven/org.relaxng/jing@20241231",
+      "files": {
+        "any": [
+          { "url": "https://repo1.maven.org/maven2/org/relaxng/jing/20241231/jing-20241231.jar", "sha256": "ea5e9026244d977e607d8b52212d6871498ece51939f9c49d0e7a77aad91133a" },
+          { "url": "https://raw.githubusercontent.com/relaxng/jing-trang/V20241231/copying.txt", "sha256": "37e32425b814d4e69c2ac82d793966d8085ce2fee5501597999a713e61c4ae7f", "name": "copying.txt" }
+        ]
+      }
+    },
+    {
+      "name": "docbook-xsl",
+      "title": "DocBook XSL stylesheets for DocBook 5",
+      "version": "1.79.2",
+      "licence": { "name": "DocBook XSL licence (MIT-style), in COPYING" },
+      "website": "https://github.com/docbook/xslt10-stylesheets",
+      "purl": "pkg:github/docbook/xslt10-stylesheets@release/1.79.2",
+      "files": {
+        "any": [{ "url": "https://github.com/docbook/xslt10-stylesheets/releases/download/release/1.79.2/docbook-xsl-1.79.2.zip", "sha256": "853dce096f5b32fe0b157d8018d8fecf92022e9c79b5947a98b365679c7e31d7" }]
+      }
+    },
+    {
+      "name": "docbook-schema",
+      "title": "DocBook 5.0 RELAX NG schema",
+      "version": "5.0",
+      "licence": { "name": "DocBook schema licence, in docbook.rng" },
+      "website": "https://docbook.org/",
+      "purl": "pkg:generic/oasis/docbook-schema@5.0",
+      "files": {
+        "any": [{ "url": "https://archive.docbook.org/xml/5.0/docbook-5.0.zip", "sha256": "3dcd65e1f5d9c0c891b3be204fa2bb418ce485d32310e1ca052e81d36623208e" }]
+      }
+    },
+    {
+      "name": "liberation-fonts",
+      "title": "Liberation fonts",
+      "version": "2.1.5",
+      "licence": { "id": "OFL-1.1" },
+      "website": "https://github.com/liberationfonts/liberation-fonts",
+      "purl": "pkg:github/liberationfonts/liberation-fonts@2.1.5",
+      "files": {
+        "any": [{ "url": "https://github.com/liberationfonts/liberation-fonts/files/7261482/liberation-fonts-ttf-2.1.5.tar.gz", "sha256": "7191c669bf38899f73a2094ed00f7b800553364f90e2637010a69c0e268f25d0" }]
+      }
+    },
+    {
+      "name": "dejavu-fonts",
+      "title": "DejaVu fonts",
+      "version": "2.37",
+      "licence": { "name": "Bitstream Vera and Arev fonts licences, in LICENSE" },
+      "website": "https://dejavu-fonts.github.io/",
+      "purl": "pkg:github/dejavu-fonts/dejavu-fonts@version_2_37",
+      "files": {
+        "any": [{ "url": "https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/dejavu-fonts-ttf-2.37.tar.bz2", "sha256": "fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17d7" }]
+      }
+    }
+  ]
+}

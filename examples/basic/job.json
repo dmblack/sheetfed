@@ -1,0 +1,8 @@
+{
+  "document": "document.html",
+  "styles": ["house.css"],
+  "style": { "bodyFont": "sans-serif", "headingColor": "#1f2937" },
+  "page": { "size": "A4", "orientation": "portrait", "margins": "20mm", "numbers": true },
+  "markings": { "classification": "UNOFFICIAL", "handling": "Example handling text" },
+  "target": { "type": "pdf", "date": "2026-12-01T00:00:00Z", "attachments": [] }
+}

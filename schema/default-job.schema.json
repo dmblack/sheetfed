@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "Default marking profile layered over the core job schema. Register job.schema.json alongside this file for offline validation. A custom maxLength or marking module needs its own profile.",
+  "title": "Sheetfed job with default markings",
+  "description": "The core job contract with classification, handling and pages for the default CLI and createMarkings() settings. Optional environment policy and document placement are still checked at runtime.",
+  "type": "object",
+  "allOf": [{ "$ref": "job.schema.json" }],
+  "properties": { "markings": { "$ref": "#/$defs/markings" } },
+  "$defs": {
+    "line": {
+      "$comment": "Schema maxLength counts code points. The default marking function additionally checks its 80 UTF-16-code-unit limit.",
+      "type": "string", "maxLength": 80, "pattern": "\\S",
+      "not": { "pattern": "[\\u0000-\\u001f\\u007f-\\u009f]" },
+      "description": "A non-empty classification or handling line, with no control characters."
+    },
+    "marking": {
+      "type": "object", "additionalProperties": false,
+      "properties": { "classification": { "$ref": "#/$defs/line" }, "handling": { "$ref": "#/$defs/line" } },
+      "anyOf": [
+        { "properties": { "classification": true }, "required": ["classification"] },
+        { "properties": { "handling": true }, "required": ["handling"] }
+      ],
+      "description": "At least one classification or handling line."
+    },
+    "markings": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "classification": { "$ref": "#/$defs/line" },
+        "handling": { "$ref": "#/$defs/line" },
+        "pages": {
+          "type": "object",
+          "propertyNames": { "pattern": "^([A-Za-z][A-Za-z0-9_-]*)?$", "not": { "pattern": "^[aA][uU][tT][oO]$" } },
+          "additionalProperties": { "$ref": "#/$defs/marking" },
+          "description": "Named page markings. Non-empty names start with a letter, contain letters, digits, underscores or hyphens, and cannot be auto. Use and placement are checked against the document."
+        }
+      },
+      "anyOf": [
+        { "maxProperties": 0 },
+        { "properties": { "classification": true }, "required": ["classification"] },
+        { "properties": { "handling": true }, "required": ["handling"] }
+      ],
+      "description": "Empty means no markings. Otherwise a usual marking is required, with optional named page markings."
+    }
+  }
+}

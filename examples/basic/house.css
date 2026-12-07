@@ -1,0 +1,4 @@
+/* Each "style" value in the job becomes a CSS variable: bodyFont is --body-font. */
+body { font-family: var(--body-font); }
+h1, h2 { color: var(--heading-color); }
+h2 { break-before: page; }
