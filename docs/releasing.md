@@ -81,27 +81,54 @@ To change a part's version, change its URL, hash and version in `parts.json`, an
 
 A rehearsal tests the npm package, builds and tests both distributions from that exact package, assembles all release files and signs their build provenance. It uses an internal npm version, `0.0.0-rehearsal.<run_id>.<attempt>`, and keeps the results as workflow artifacts. It creates no tag or GitHub release and does not prepare a release candidate. See [decision 0037](decisions/0037-rehearse-releases-and-require-distributions.md).
 
-The existing CI workflow can start the first rehearsal on `development`, before the Release workflow is available for manual dispatch on `main`:
+The existing CI workflow can start the first rehearsal on `development`, before the Release workflow is available for manual dispatch on `main`. Use Bash and a GitHub CLI version that supports [`gh attestation verify`](https://cli.github.com/manual/gh_attestation_verify) and the verification flags below:
 
 ```sh
 # Start the shared release build through CI, using the source on development.
 gh workflow run ci.yml --ref development -f release-rehearsal=true
 
-# Find the new run, then follow it using the run ID shown by GitHub.
+# Find the new run; use its ID in the verification block below.
 gh run list --workflow ci.yml --branch development --event workflow_dispatch
-gh run watch <run-id> --exit-status
 
-# Download the assembled files into a new, empty folder and verify them.
-gh run download <run-id> --name release --dir rehearsal
-cd rehearsal
-sha256sum --check --strict SHA256SUMS
-gh attestation verify sheetfed-0.0.0-rehearsal.<run-id>.<attempt>.tgz --repo dmblack/sheetfed \
-  --signer-workflow dmblack/sheetfed/.github/workflows/release-build.yml
+# Stop on any failure; replace the example ID with the chosen rehearsal run.
+(
+  set -eu
+  REHEARSAL_RUN_ID=47747988333
+  gh run watch "$REHEARSAL_RUN_ID" --repo dmblack/sheetfed --exit-status
+
+  # Require a successful manual run on development and obtain its exact source commit.
+  REHEARSAL_SHA=$(gh run view "$REHEARSAL_RUN_ID" --repo dmblack/sheetfed \
+    --json event,headBranch,headSha,status,conclusion --jq '
+      if .event == "workflow_dispatch" and .headBranch == "development"
+        and .status == "completed" and .conclusion == "success"
+      then .headSha else error("Expected a successful manual run on development") end')
+  REHEARSAL_REF=refs/heads/development
+
+  # Download into a new folder, then check the complete checksum list.
+  mkdir "rehearsal-$REHEARSAL_RUN_ID"
+  gh run download "$REHEARSAL_RUN_ID" --repo dmblack/sheetfed \
+    --name release --dir "rehearsal-$REHEARSAL_RUN_ID"
+  cd "rehearsal-$REHEARSAL_RUN_ID"
+  sha256sum --check --strict SHA256SUMS
+
+  # Verify every flat release file against live attestations; any failure stops the loop.
+  for asset in ./*; do
+    test -f "$asset"
+    gh attestation verify "$asset" --repo dmblack/sheetfed \
+      --signer-workflow dmblack/sheetfed/.github/workflows/release-build.yml \
+      --signer-digest "$REHEARSAL_SHA" --source-digest "$REHEARSAL_SHA" \
+      --source-ref "$REHEARSAL_REF" --deny-self-hosted-runners || exit 1
+  done
+)
 ```
 
 GitHub enables manual dispatch only for a registered workflow with `workflow_dispatch` on the default branch, `main`; `--ref` selects the branch to run. See [GitHub's manual-workflow instructions](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow). The existing CI entry point meets that prerequisite and loads its optional rehearsal input and shared build from `development`. Normal CI runs still use their usual test path. Once the Release workflow is registered for manual dispatch, start the same shared build with `gh workflow run release.yml --ref development` instead. Neither entry point requires a tag, a temporary branch or merging a release preparation into `main`.
 
 Download and inspect all three packages and both inventories. A passing rehearsal establishes the artifact handoff, native platform tests, assembly and attestation path for its exact commit. It does not test a release tag or GitHub draft creation: those remain separate checks on the first tagged release. Rehearsal notes identify the run and commit, and `manifest.json` marks the result as a rehearsal. The workflow creates those notes in its build workspace; it does not commit a changelog change to the repository.
+
+[Rehearsal 47747988333, attempt 1](https://github.com/dmblack/sheetfed/actions/runs/47747988333/attempts/1) passed this path for source [c4122afe7dff4454de8994c83f74113993b9ba3f](https://github.com/dmblack/sheetfed/commit/c4122afe7dff4454de8994c83f74113993b9ba3f), with internal version `0.0.0-rehearsal.47747988333.1`. All ten downloaded assets passed independent content, checksum and live GitHub attestation verification. The [evidence in decision 0037](decisions/0037-rehearse-releases-and-require-distributions.md#verification) records artifact identities and scope. Workflow artifacts are retained for seven days. This result applies to that source commit; later commits, including documentation changes, require their own checks.
+
+If a rehearsal fails, fix the cause, push the change to `development` and start a **new manual dispatch** using the command above. This builds and tests all artifacts under a new run identity. Full and partial reruns within an existing run have not been verified as recovery paths. GitHub increments `GITHUB_RUN_ATTEMPT` for a rerun; retained successful build outputs can still describe the previous attempt, which assembly refuses when it checks the current context. Starting a new dispatch avoids mixing those attempts. See [GitHub's rerun instructions](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs). Recovery for a tagged release and its draft remains to be verified with the first actual release.
 
 ## Make a release
 
