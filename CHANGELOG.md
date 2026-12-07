@@ -6,6 +6,7 @@ Each release lists the commits since the release before it. A pre-release, such 
 
 The first release.
 
+- [f7acde0](https://github.com/dmblack/sheetfed/commit/f7acde0) test: give FOP style rejections separate deadlines
 - [89b6cb3](https://github.com/dmblack/sheetfed/commit/89b6cb3) docs: separate candidate and stable release validation
 - [1f4e768](https://github.com/dmblack/sheetfed/commit/1f4e768) docs: record desktop validation for the first candidate
 - [c65d27e](https://github.com/dmblack/sheetfed/commit/c65d27e) docs: record verified release rehearsal
