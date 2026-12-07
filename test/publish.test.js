@@ -301,7 +301,11 @@ test('scripts, frames, workers and sockets cannot reach a local server', async (
     ]).then((results) => { throw new Error('ATTEMPTS ' + results.join()) })`)
   try {
     assert.equal(await (await fetch(`http://${host}/control`)).text(), 'x')
-    await assert.rejects(run(job('<p>', { scripts: ['net.js'] }), { timeout: 10_000 }), /ATTEMPTS blocked,blocked,blocked,finished/)
+    /**
+     * Use the normal publishing budget for real browser startup and all four completed attempts.
+     * The exact completion results and server hits establish this boundary; deadline behavior has its own tests.
+     */
+    await assert.rejects(run(job('<p>', { scripts: ['net.js'] })), /ATTEMPTS blocked,blocked,blocked,finished/)
     assert.deepEqual(hits, ['/control'])
   } finally {
     server.closeAllConnections()
