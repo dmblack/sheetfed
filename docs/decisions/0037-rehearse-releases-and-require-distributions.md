@@ -51,6 +51,16 @@ GitHub's [rerun instructions](https://docs.github.com/en/actions/how-tos/manage-
 
 The workflow artifacts are retained for seven days. This evidence applies to the exact `c4122afe7dff4454de8994c83f74113993b9ba3f` source commit and the artifacts identified above; it does not cover later commits, including the documentation commit recording these results. The [release checklist](../release-checklist.md) keeps actual tag validation, draft creation and candidate-specific checks separate from the rehearsal.
 
+### Desktop and visual checks
+
+On 2026-12-07, the owner published a five-page DocBook sample on a Windows 11 Intel/AMD x64 desktop using `0.0.0-rehearsal.47747988333.1`. The returned `Windows 11 Sample.pdf` had SHA-256 `41b9dcf2eba2e881a802889d3db5242b284494c8a62fd432a85306a26f5b5b2d`. All five rendered pages were pixel-identical to the Linux reference; 128 word bounding boxes and 2,198 bytes of extracted text matched, and all seven fonts were embedded. The PDF byte difference was attributable to CRLF in XMP metadata, adding 19 bytes on Windows. All five pages were also inspected visually.
+
+The Windows command omitted the optional layout, glyph, resource and intermediate output flags. This establishes a successful desktop PDF publication; clean-machine prerequisites, paths containing spaces and those optional desktop outputs remain RC-validation work before stable publication.
+
+The exact rehearsal Linux distribution also published `examples/basic` with caller-supplied Chromium. The two-page HTML sample had SHA-256 `cc18becc29823f9ef7ed0a6e852533b59ec4a9edd29af9f826a0374aa7725929`. Both pages were inspected visually; markings, the page break and page numbering appeared correct. These samples were made with the rehearsal version and do not replace checks of the upcoming RC's own downloads.
+
+The owner confirmed readiness to prepare the first RC, `2026.12.7-rc.1`. The [phased checklist](../release-checklist.md) separates that preparation and PR from the first tagged draft, then carries clean-machine, Windows desktop and remaining decision reviews through validation before a stable release. Individual accepted decision records retain their original decisions and historical evidence. The first release uses the [fix-forward recovery plan](../releasing.md#first-release-recovery), because no earlier published release exists.
+
 ## Limits
 
 A manual rehearsal signs and stores build artifacts on GitHub. It does not publish a GitHub release, attach assets to one or test the tag checks. Actual tag validation, draft creation and recovery for a tagged release remain pending. Successful checks on an earlier development commit do not establish success for a later release commit. Running the platform tests on hosted runners also does not replace the clean-machine and ordinary Windows desktop checks required by earlier decisions.

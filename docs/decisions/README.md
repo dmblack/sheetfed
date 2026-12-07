@@ -8,6 +8,8 @@ Start with the [mission](../mission.md). These records explain why the publisher
 
 Do not rewrite the decision in an accepted record. Add a new record that replaces it, and link the two. Evidence should include the version tested or the date checked. Use fixed links where possible. Test results without a link come from this project's automated tests or development checks. Not every development check is automated.
 
+Readiness to prepare the first release candidate does not change the individual statuses below. Review of remaining **Implemented** or **Proposed** decisions is tracked in the [stable-validation phase](../release-checklist.md#stable-validation).
+
 | Record | Decision | Status |
 | --- | --- | --- |
 | [0001](0001-independent-and-content-neutral.md) | Keep the publisher independent and content-neutral | Accepted |

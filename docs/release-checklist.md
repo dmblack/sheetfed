@@ -1,40 +1,58 @@
-# Release candidate checklist
+# Release checklist
 
-Complete every item before tagging a release candidate. An unticked item is unfinished or has not been checked for this candidate.
+Complete each phase before taking its next action. Preparing a candidate, testing its pull request, checking its tagged draft and approving a stable release are separate steps. An unticked item is unfinished for that phase; later phases do not prevent candidate preparation.
 
-Every release requires the npm package and tested Linux x64 and Windows x64 distributions, with both inventories ([decisions 0032](decisions/0032-self-contained-distributions.md) and [0035](decisions/0035-require-tested-release-distributions.md)). Use the [manual rehearsal](releasing.md#rehearse-without-a-release) to check the package, distribution, assembly and attestation path without creating a tag or release candidate. A rehearsal does not check tag validation or draft creation.
+Every release requires the npm package and tested Linux x64 and Windows x64 distributions, with both inventories ([0032](decisions/0032-self-contained-distributions.md) and [0035](decisions/0035-require-tested-release-distributions.md)). The first candidate being prepared is `2026.12.7-rc.1`.
 
-The completed rehearsal below applies to [c4122afe7dff4454de8994c83f74113993b9ba3f](https://github.com/dmblack/sheetfed/commit/c4122afe7dff4454de8994c83f74113993b9ba3f), tested in [run 47747988333, attempt 1](https://github.com/dmblack/sheetfed/actions/runs/47747988333/attempts/1). It does not establish candidate-specific checks for a later commit, including later documentation commits. The workflow artifacts are retained for seven days.
+The completed rehearsal applies to [c4122afe7dff4454de8994c83f74113993b9ba3f](https://github.com/dmblack/sheetfed/commit/c4122afe7dff4454de8994c83f74113993b9ba3f), tested in [run 47747988333, attempt 1](https://github.com/dmblack/sheetfed/actions/runs/47747988333/attempts/1). Its artifacts are retained for seven days. Those results and the manual samples below establish preparation evidence; the candidate's own commit and downloads need the later checks.
 
-## Decide
+## RC preparation
 
-- [x] Name: Sheetfed. The owner chose not to do a trademark check
-- [x] Licence: MIT
-- [x] [Mission](mission.md) agreed
-- [x] Version format: dates without leading zeros, such as `2026.12.5-rc.1`, which are also npm versions
-- [ ] Review of every **Implemented** or **Proposed** [decision](decisions/README.md)
-- [x] PDF/A decision: out of scope, and `target.conformance` removed
-
-## Build and check
-
-- [ ] GitHub checks pass on the exact commit being released
-- [x] The `main` ruleset requires both `test` and `distribution-checks`; the latter requires a successful build and both platform jobs (verified 2026-12-07; see [0037](decisions/0037-rehearse-releases-and-require-distributions.md))
-- [ ] Source and the installed package pass on the full browser and headless shell, and with the DocBook tools, using current Debian security updates
-- [ ] The Linux x64 and Windows x64 distributions are made from the lock file's downloads, and pass the tests on their own platform with nothing else installed
-- [ ] The package passes on Windows, with the tools from the Windows distribution
-- [ ] Sample PDFs have been checked by eye, including marked documents
-- [ ] Node, npm, Chromium, Java, Saxon, Jing, FOP, DocBook XSL, DocBook schema and font versions are recorded
-- [ ] `make release` has added the release to `CHANGELOG.md`, and its commits read well enough for the people who use it
-
-## Publish
-
+- [x] Owner confirmed readiness to prepare the first RC; this does not change the individual [decision statuses](decisions/README.md)
+- [x] Name: Sheetfed; licence: MIT; [mission](mission.md) agreed; owner chose not to do a trademark check
+- [x] Date versions agreed, such as `2026.12.7-rc.1`; PDF/A remains out of scope
 - [x] Release contents agreed: npm, Linux x64 and Windows x64 packages, plus both inventories
-- [ ] Updated release workflow rehearsed locally with all three packages
-- [x] Manual GitHub rehearsal passes npm tests, both platform jobs, exact-artifact assembly and attestation ([run 47747988333](https://github.com/dmblack/sheetfed/actions/runs/47747988333/attempts/1), source `c4122afe7dff4454de8994c83f74113993b9ba3f`; evidence in [0037](decisions/0037-rehearse-releases-and-require-distributions.md))
-- [x] Release workflow reviewed, including the tag-only draft job (reviewed at `c4122afe7dff4454de8994c83f74113993b9ba3f`; draft execution remains pending)
-- [ ] First tagged release passes tag validation and creates the expected GitHub draft
-- [ ] The package has our licence, and the release has its SHA-256 hash and an SBOM of its whole surface
-- [ ] Each distribution has the licence and notice files of every part, and an inventory with each file's hash, each part's version, licence and source, and what it needs from the operating system
-- [x] Signed build provenance can be verified (all ten downloaded rehearsal assets verified against live GitHub attestations; see [0037](decisions/0037-rehearse-releases-and-require-distributions.md))
-- [ ] Downloaded npm package and both distributions have been tested on clean machines with their declared prerequisites
-- [ ] Previous release or rollback plan recorded
+- [x] The `main` ruleset requires `test` and `distribution-checks`; the latter requires the build and both platform jobs to succeed (verified 2026-12-07; [0037](decisions/0037-rehearse-releases-and-require-distributions.md))
+- [x] Manual GitHub rehearsal passed npm tests, both platform jobs, exact-artifact assembly, signing and verification ([run 47747988333](https://github.com/dmblack/sheetfed/actions/runs/47747988333/attempts/1), source `c4122afe7dff4454de8994c83f74113993b9ba3f`)
+- [x] Release workflow reviewed, including the tag-only draft job; execution of that job remains a tagged-draft check
+- [x] All ten downloaded rehearsal assets passed live GitHub attestation verification ([evidence](decisions/0037-rehearse-releases-and-require-distributions.md#verification))
+- [x] Windows 11 Intel/AMD x64 desktop published the five-page DocBook sample; its pages matched the Linux reference and were inspected visually ([details](decisions/0037-rehearse-releases-and-require-distributions.md#desktop-and-visual-checks))
+- [x] The rehearsal Linux distribution published the two-page HTML example with caller-supplied Chromium; both pages, markings, page break and numbering were inspected visually ([details](decisions/0037-rehearse-releases-and-require-distributions.md#desktop-and-visual-checks))
+- [x] First-release recovery plan recorded: there is no earlier published release to roll back to; preserve protected tags, fix forward in a new RC and verify its assets before publication ([process](releasing.md#first-release-recovery))
+- [ ] Prepare `2026.12.7-rc.1` in `CHANGELOG.md` and review its changes for readers
+
+## Candidate PR checks
+
+- [ ] Push the prepared candidate on `development` and open its pull request to `main`
+- [ ] CI's `test` and Distributions' `distribution-checks` pass for the proposed merge
+- [ ] Review the candidate changes, changelog and recorded validation limits
+- [ ] Merge with a merge commit; confirm the prepared release is at the top of the changelog and no later change is missing from it
+
+Completing this phase makes the candidate ready to tag. Preparing or merging the PR does not create a tag or publish a release.
+
+## Tagged draft checks
+
+- [ ] Push the candidate's protected version tag and confirm tag validation succeeds on `main`
+- [ ] The tagged source and installed npm package pass both browser suites with the DocBook tools; record the tested tool and font versions
+- [ ] Both distributions are made from that exact tested npm archive and the locked downloads, and pass their native platform jobs
+- [ ] Assembly verifies every packaged file, inventory, version, source identity and immutable artifact ID
+- [ ] The tag-only job creates the expected draft; an RC is marked as a pre-release, and a stable version is not
+- [ ] Download the draft's complete asset set; verify all hashes, manifests and live attestations against its tag and commit
+- [ ] Check the npm package's licence and SBOM, and each distribution's licences, notices, inventory and operating-system prerequisites
+- [ ] Review the draft's notes and assets, then publish an RC as a pre-release for validation, or a stable release after stable validation is complete
+
+The rehearsal verified signing and assembly; this first tagged run still needs to verify the tag and draft paths. Tagged-run recovery has not been exercised; use the fix-forward plan if it is needed.
+
+## Stable validation
+
+- [ ] Review remaining **Implemented** or **Proposed** decisions with the owner; record any acceptance or replacement separately
+- [ ] Complete a local release-workflow rehearsal with all three packages
+- [ ] Test the downloaded npm package and both distributions on clean machines with their declared prerequisites
+- [ ] Complete the Windows desktop support matrix and test installation, job and output paths containing spaces
+- [ ] Check Windows desktop outputs requested by `--layout`, `--glyphs`, `--resources` and `--intermediate`; the manual desktop PDF check did not request them
+- [ ] Inspect marked DocBook and HTML PDFs made from the downloaded RC, including document-specific layout and text
+- [ ] Resolve RC findings in a new candidate and repeat the applicable checks
+
+After these validation checks pass, prepare the stable changelog and PR, then repeat the PR and tagged-draft phases for the exact stable version before publication.
+
+The GitHub rehearsal and ordinary desktop sample do not complete the clean-machine, paths-with-spaces or optional desktop-output checks above.
