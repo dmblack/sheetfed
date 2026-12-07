@@ -19,10 +19,11 @@ Put all the files from a release in one folder, then run:
 
 ```sh
 sha256sum --check --strict SHA256SUMS
-gh attestation verify sheetfed-2026.12.5-rc.1.tgz --repo dmblack/sheetfed
+gh attestation verify sheetfed-2026.12.5-rc.1.tgz --repo dmblack/sheetfed \
+  --signer-workflow dmblack/sheetfed/.github/workflows/release-build.yml
 ```
 
-The first command checks that the files match the published hashes. The second checks that GitHub's release workflow for this repository signed the package.
+The first command checks that the files match the published hashes. The second checks that GitHub signed the package for this repository. The signing workflow is `.github/workflows/release-build.yml`, shared by release tags and rehearsals.
 
 | File | Contents |
 | --- | --- |
@@ -54,7 +55,7 @@ Making the package twice from the same files gave identical bytes. Another versi
 
 ## Make the self-contained distributions
 
-Each distribution has Node, Java, FOP, Saxon, Jing, the DocBook XSL stylesheets and schema, and fonts, so that it publishes DocBook with only its declared operating-system prerequisites. See [decision 0032](decisions/0032-self-contained-distributions.md). Both are required release assets; the updated release workflow still needs a complete rehearsal on GitHub.
+Each distribution has Node, Java, FOP, Saxon, Jing, the DocBook XSL stylesheets and schema, and fonts, so that it publishes DocBook with only its declared operating-system prerequisites. See [decision 0032](decisions/0032-self-contained-distributions.md). Both are required release assets.
 
 You need Linux, Node 26, Git, and `tar`, `xz`, `bzip2`, `unzip`, `zip` and `readelf`.
 
@@ -70,11 +71,37 @@ To check a distribution on the computer it is for, unpack it and run [ci/distrib
 sheetfed-<version>-linux-x64/node/bin/node ci/distribution/check.js sheetfed-<version>-linux-x64
 ```
 
-The Distributions workflow on GitHub makes both and tests each on its own platform, on pull requests to `main` and on pushes to `wip/` branches. The release workflow calls that same workflow with the exact npm archive that passed the release tests, rather than making another package. Platform jobs download the same immutable distribution artifact, check its hashes before extraction, and run the bundled launcher, Node and tools. The Windows full suite also runs the CLI from the packaged application.
+The Distributions workflow on GitHub makes both and tests each on its own platform, on pull requests to `main` and on pushes to `wip/` branches. Its final `distribution-checks` job succeeds only when the build and both platform jobs succeed. It also runs when an earlier job fails, is skipped or is cancelled, and refuses those results. The `main` ruleset requires that check and CI's `test` check before a merge. The release workflow calls the same distribution workflow with the exact npm archive that passed the release tests, rather than making another package. Platform jobs download the same immutable distribution artifact, check its hashes before extraction, and run the bundled launcher, Node and tools. The Windows full suite also runs the CLI from the packaged application.
 
 Before release assembly, `ci/release/distributions.js` checks both archives against their embedded and external inventories and compares every `app/` file with the tested npm package. Missing, extra or changed files, another version or source commit, and mismatched npm hashes stop assembly. Release-tooling regression tests run on the Linux distribution build host with `node --test ci/release/check-fixtures.js`.
 
 To change a part's version, change its URL, hash and version in `parts.json`, and run the tests with the new distribution.
+
+## Rehearse without a release
+
+A rehearsal tests the npm package, builds and tests both distributions from that exact package, assembles all release files and signs their build provenance. It uses an internal npm version, `0.0.0-rehearsal.<run_id>.<attempt>`, and keeps the results as workflow artifacts. It creates no tag or GitHub release and does not prepare a release candidate. See [decision 0037](decisions/0037-rehearse-releases-and-require-distributions.md).
+
+The existing CI workflow can start the first rehearsal on `development`, before the Release workflow is available for manual dispatch on `main`:
+
+```sh
+# Start the shared release build through CI, using the source on development.
+gh workflow run ci.yml --ref development -f release-rehearsal=true
+
+# Find the new run, then follow it using the run ID shown by GitHub.
+gh run list --workflow ci.yml --branch development --event workflow_dispatch
+gh run watch <run-id> --exit-status
+
+# Download the assembled files into a new, empty folder and verify them.
+gh run download <run-id> --name release --dir rehearsal
+cd rehearsal
+sha256sum --check --strict SHA256SUMS
+gh attestation verify sheetfed-0.0.0-rehearsal.<run-id>.<attempt>.tgz --repo dmblack/sheetfed \
+  --signer-workflow dmblack/sheetfed/.github/workflows/release-build.yml
+```
+
+GitHub enables manual dispatch only for a registered workflow with `workflow_dispatch` on the default branch, `main`; `--ref` selects the branch to run. See [GitHub's manual-workflow instructions](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow). The existing CI entry point meets that prerequisite and loads its optional rehearsal input and shared build from `development`. Normal CI runs still use their usual test path. Once the Release workflow is registered for manual dispatch, start the same shared build with `gh workflow run release.yml --ref development` instead. Neither entry point requires a tag, a temporary branch or merging a release preparation into `main`.
+
+Download and inspect all three packages and both inventories. A passing rehearsal establishes the artifact handoff, native platform tests, assembly and attestation path for its exact commit. It does not test a release tag or GitHub draft creation: those remain separate checks on the first tagged release. Rehearsal notes identify the run and commit, and `manifest.json` marks the result as a rehearsal. The workflow creates those notes in its build workspace; it does not commit a changelog change to the repository.
 
 ## Make a release
 
@@ -89,9 +116,9 @@ To change a part's version, change its URL, hash and version in `parts.json`, an
    gh pr create --base main --head development --title "Release 2026.12.5-rc.1"
    ```
 
-   The pull request runs every test on GitHub, and must pass before it can be merged. Merge it with a merge commit. Pushes to `development` are not tested on GitHub, so run the tests locally first, with `make test` or `make check`.
+   The pull request must pass CI's `test` check and `distribution-checks` before it can be merged. The latter requires the distribution build and both native platform jobs to succeed. Merge it with a merge commit. Pushes to `development` are not tested on GitHub, so run the tests locally first, with `make test` or `make check`.
 4. On `main`, run `make tag`. It pulls `main`, checks that no commit came after the release commit, tags the release that is at the top of `CHANGELOG.md`, and asks before pushing the tag. If a commit came after the release commit, its changes are not in the changelog: run `make release` again for a new version.
-5. Wait for the release workflow. It checks the tag, makes the package and runs every test, on the source and on the package installed from its file. It builds both distributions from **the package that passed the tests** and requires the Linux and Windows jobs to pass. Assembly rechecks the exact tested artifacts and creates the complete release files. A separate job signs them and creates a draft, with the release's section of `CHANGELOG.md` as its notes. Only that job can write releases, and it runs no project code.
+5. Wait for the release workflow. It checks the tag, makes the package and runs every test, on the source and on the package installed from its file. It builds both distributions from **the package that passed the tests** and requires the Linux and Windows jobs to pass. Assembly rechecks the exact tested artifacts and creates the complete release files. The shared build signs them and verifies their provenance. A separate tag-only job creates a draft, with the release's section of `CHANGELOG.md` as its notes. Only the draft job can write releases; signing and draft jobs run no project code.
 6. Download the files from the draft, check them as above, and test the npm package and each platform distribution on clean machines with their declared prerequisites.
 7. Publish the draft on GitHub. Tags with a suffix, such as `-rc.1`, are marked as pre-releases.
 

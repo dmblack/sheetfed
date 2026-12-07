@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { releaseContext, rehearsalChangelog } from './context.js'
 import { checkDistributionHashes, createDistributionManifest, verifyDistributions } from './distributions.js'
 
 const VERSION = '2026.12.7-rc.1'
@@ -27,7 +28,7 @@ function write(file, bytes) {
 
 /** Makes one real platform archive with matching embedded/external inventories and optional changed app bytes. */
 function bundle(fixture, platform, changed = false) {
-  const name = `sheetfed-${VERSION}-${platform}`
+  const name = `sheetfed-${fixture.version}-${platform}`
   const parent = join(fixture.root, platform)
   const root = join(parent, name)
   rmSync(parent, { recursive: true, force: true })
@@ -37,7 +38,7 @@ function bundle(fixture, platform, changed = false) {
   for (const [path, bytes] of files) write(join(root, path), bytes)
   const inventory = `${JSON.stringify({
     bomFormat: 'CycloneDX', specVersion: '1.6',
-    metadata: { component: { version: VERSION, properties: [{ name: 'sheetfed:platform', value: platform }] } },
+    metadata: { component: { version: fixture.version, properties: [{ name: 'sheetfed:platform', value: platform }] } },
     components: [{ type: 'application', components: [...files].map(([name, bytes]) => ({
       type: 'file', name, hashes: [{ alg: 'SHA-256', content: digest(bytes) }]
     })) }]
@@ -50,7 +51,7 @@ function bundle(fixture, platform, changed = false) {
 
 /** Rebuilds one archive after a fixture changes its unpacked files or inventory. */
 function repack(fixture, platform) {
-  const name = `sheetfed-${VERSION}-${platform}`
+  const name = `sheetfed-${fixture.version}-${platform}`
   const parent = join(fixture.root, platform)
   const archive = join(fixture.bundles, `${name}${platform === 'linux-x64' ? '.tar.gz' : '.zip'}`)
   rmSync(archive, { force: true })
@@ -58,18 +59,26 @@ function repack(fixture, platform) {
   else execFileSync('zip', ['-qr', archive, name], { cwd: parent })
 }
 
-/** Creates an isolated npm tarball and both distribution fixtures, removed after the test. */
-function fixture(t) {
+/**
+ * Creates an isolated npm tarball and both distributions, with optional versioned package notes.
+ * @param {import('node:test').TestContext} t Owns cleanup after the test.
+ * @param {object} [options] Application identity and notes for this fixture.
+ * @param {string} [options.version] Required package/distribution version.
+ * @param {string} [options.notes] Complete changelog to include in the tested npm package.
+ * @returns {object} Fixture paths, version and original package files.
+ */
+function fixture(t, { version = VERSION, notes } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'sheetfed-release-test-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const files = new Map([
-    ['package.json', `${JSON.stringify({ name: 'sheetfed', version: VERSION, type: 'module' })}\n`],
+    ['package.json', `${JSON.stringify({ name: 'sheetfed', version, type: 'module' })}\n`],
     ['src/cli.js', '// Fixture application.\n']
   ])
-  const packageFile = join(root, `sheetfed-${VERSION}.tgz`)
+  if (notes !== undefined) files.set('CHANGELOG.md', notes)
+  const packageFile = join(root, `sheetfed-${version}.tgz`)
   for (const [path, bytes] of files) write(join(root, 'package', path), bytes)
   execFileSync('tar', ['-czf', packageFile, '-C', root, 'package'])
-  const result = { root, files, packageFile, bundles: join(root, 'bundles') }
+  const result = { root, version, files, packageFile, bundles: join(root, 'bundles') }
   mkdirSync(result.bundles)
   bundle(result, 'linux-x64')
   bundle(result, 'win-x64')
@@ -82,6 +91,64 @@ function changeManifest(f, change) {
   const manifest = JSON.parse(readFileSync(path))
   change(manifest)
   writeFileSync(path, JSON.stringify(manifest))
+}
+
+/**
+ * Builds a complete context-aware workflow fixture with independently recorded package and checkout notes.
+ * @param {import('node:test').TestContext} t Owns all temporary fixture state.
+ * @param {object} [options] Workflow event and optional tested-note alteration.
+ * @param {'rehearsal'|'release'} [options.kind] Selects a branch dispatch or a tag push.
+ * @param {function(string): string} [options.changeNotes] Alters tested notes before packaging, retaining the canonical source.
+ * @returns {object} Fixture, canonical event environment, context and assembly command arguments.
+ */
+function workflowFixture(t, { kind = 'rehearsal', changeNotes } = {}) {
+  const env = {
+    SHEETFED_REHEARSAL: String(kind === 'rehearsal'),
+    GITHUB_EVENT_NAME: kind === 'rehearsal' ? 'workflow_dispatch' : 'push',
+    GITHUB_REF: kind === 'rehearsal' ? 'refs/heads/development' : `refs/tags/${VERSION}`,
+    GITHUB_SHA: COMMIT, GITHUB_REPOSITORY: 'dmblack/sheetfed', GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2'
+  }
+  const { version } = releaseContext(env)
+  const f = fixture(t, { version })
+  /** The command observes a real checkout identity without changing the project's own Git repository. */
+  execFileSync('git', ['init', '-q', f.root])
+  execFileSync('git', ['-C', f.root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+    'commit', '--allow-empty', '-qm', 'Fixture'])
+  env.GITHUB_SHA = execFileSync('git', ['-C', f.root, 'rev-parse', 'HEAD']).toString().trim()
+  const context = releaseContext(env)
+  const canonicalNotes = kind === 'rehearsal' ? rehearsalChangelog(context)
+    : `# Changelog\n\n## ${version} (2026-12-07)\n\nFixture release.\n\n## 2026.12.6\n\nEarlier release notes.\n`
+  const notes = changeNotes ? changeNotes(canonicalNotes) : canonicalNotes
+  /** Repack both platforms after adding the same notes to the exact tested application. */
+  f.files.set('CHANGELOG.md', notes)
+  write(join(f.root, 'package', 'CHANGELOG.md'), notes)
+  execFileSync('tar', ['-czf', f.packageFile, '-C', f.root, 'package'])
+  bundle(f, 'linux-x64')
+  bundle(f, 'win-x64')
+  createDistributionManifest(f.packageFile, f.bundles, context.commit, version)
+  const dist = join(f.root, 'tested-package')
+  write(join(dist, `sheetfed-${version}.tgz`), readFileSync(f.packageFile))
+  write(join(dist, 'CHANGELOG.md'), notes)
+  write(join(dist, 'release-context.json'), JSON.stringify(context))
+  /** A rehearsal deliberately has different checkout notes, proving assembly uses its tested temporary notes. */
+  write(join(f.root, 'CHANGELOG.md'), kind === 'rehearsal' ? '# Changelog\n\nUnreleased source changes.\n' : canonicalNotes)
+  write(join(dist, 'test.log'), `${digest(readFileSync(f.packageFile))}  dist/sheetfed-${version}.tgz\n`)
+  const packages = ['chromium', 'chromium-headless-shell', 'default-jre-headless', 'libsaxonhe-java', 'jing', 'fop',
+    'docbook-xsl-ns', 'docbook5-xml', 'fonts-liberation', 'fonts-dejavu-core', 'fonts-dejavu-extra', 'fonts-freefont-ttf', 'poppler-utils']
+  write(join(dist, 'build-info.json'), JSON.stringify({ node: '26.13.0', npm: '11.0.0', java: 'Fixture Java',
+    testedWith: Object.fromEntries(packages.map((name) => [name, '1.0'])) }))
+  const args = [ASSEMBLER, version, dist, join(dist, 'build-info.json'), join(dist, 'test.log'), f.bundles,
+    join(dist, 'release-context.json')]
+  return { ...f, env, context, dist, notes, args }
+}
+
+/**
+ * Runs the actual assembler with a private checkout and its canonical GitHub event metadata.
+ * @param {object} f Complete context-aware fixture.
+ * @returns {import('node:child_process').SpawnSyncReturns<string>} Captured command result.
+ */
+function assemble(f) {
+  return spawnSync(process.execPath, f.args, { cwd: f.root, encoding: 'utf8', env: { ...process.env, ...f.env } })
 }
 
 /** Establishes the successful identity path across tar, ZIP, external inventories and npm bytes. */
@@ -203,4 +270,72 @@ test('assembly includes all deliverables and checksums, and creates no release w
   assert.notEqual(refused.status, 0)
   assert.match(refused.stderr, /Missing or unexpected/)
   assert.equal(existsSync(release), false)
+})
+
+/** Rehearsal assembly binds temporary tested notes, real archives and canonical run identity into the final manifest. */
+test('rehearsal assembly preserves the tested package and records its canonical workflow context', (t) => {
+  const f = workflowFixture(t)
+  const result = assemble(f)
+  assert.equal(result.status, 0, result.stderr)
+  const output = join(f.root, 'release')
+  const manifest = JSON.parse(readFileSync(join(output, 'manifest.json')))
+  assert.deepEqual(manifest.release, f.context)
+  assert.ok(readFileSync(join(output, `sheetfed-${f.version}.tgz`)).equals(readFileSync(f.packageFile)))
+  const notes = readFileSync(join(output, 'CHANGELOG.md'), 'utf8')
+  assert.match(notes, /^# Sheetfed 0\.0\.0-rehearsal\.123\.2\n/)
+  assert.ok(notes.includes(f.context.runUrl))
+  assert.ok(notes.includes('These artifacts are for verification only.'))
+  assert.ok(!notes.includes('Unreleased source changes.'))
+  execFileSync('sha256sum', ['--check', '--strict', 'SHA256SUMS'], { cwd: output })
+})
+
+/** Even plausible context fields cannot replace the event metadata that GitHub supplied to this assembly run. */
+test('assembly refuses forged or incomplete context before creating release output', (t) => {
+  const f = workflowFixture(t)
+  const variants = [
+    { ...f.context, runId: '999' }, { ...f.context, kind: 'release' },
+    { ...f.context, version: VERSION }, { ...f.context, commit: 'b'.repeat(40) }, null
+  ]
+  for (const context of variants) {
+    write(join(f.dist, 'release-context.json'), JSON.stringify(context))
+    const result = assemble(f)
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /Release context does not match/)
+    assert.equal(existsSync(join(f.root, 'release')), false)
+  }
+})
+
+/** Independently downloaded notes must match the changelog inside the npm archive that passed testing. */
+test('assembly refuses notes changed after package testing without creating release output', (t) => {
+  const f = workflowFixture(t)
+  write(join(f.dist, 'CHANGELOG.md'), `${f.notes}\nChanged after testing.\n`)
+  const result = assemble(f)
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /Tested release notes differ from the npm package/)
+  assert.equal(existsSync(join(f.root, 'release')), false)
+})
+
+/** A matching package and downloaded notes still cannot substitute noncanonical rehearsal text. */
+test('assembly refuses altered rehearsal notes even when package and distribution inventories agree', (t) => {
+  const f = workflowFixture(t, { changeNotes: (notes) => `${notes}\nInvented rehearsal claim.\n` })
+  const result = assemble(f)
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /Rehearsal notes do not match the current workflow run/)
+  assert.equal(existsSync(join(f.root, 'release')), false)
+})
+
+/** Real release assembly extracts only its tested section and binds the complete notes to the source checkout. */
+test('release assembly requires the exact checkout changelog and extracts the requested tested section', (t) => {
+  const f = workflowFixture(t, { kind: 'release' })
+  const result = assemble(f)
+  assert.equal(result.status, 0, result.stderr)
+  const output = join(f.root, 'release')
+  assert.equal(readFileSync(join(output, 'CHANGELOG.md'), 'utf8'), `# Sheetfed ${VERSION}\n\nFixture release.\n`)
+  assert.deepEqual(JSON.parse(readFileSync(join(output, 'manifest.json'))).release, f.context)
+  rmSync(output, { recursive: true })
+  write(join(f.root, 'CHANGELOG.md'), `${f.notes}\nCheckout was changed.\n`)
+  const refused = assemble(f)
+  assert.notEqual(refused.status, 0)
+  assert.match(refused.stderr, /Release notes differ from the checkout changelog/)
+  assert.equal(existsSync(output), false)
 })

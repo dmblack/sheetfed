@@ -51,8 +51,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-      - name: Check release assembly with archive fixtures
-        run: node --test ci/release/check-fixtures.js
+      - name: Check release assembly and the required distribution gate
+        run: node --test ci/release/check-fixtures.js ci/release/check-gate.js
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: inputs.version != ''
         with:
@@ -179,3 +179,29 @@ jobs:
           $env:BROWSER = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
           & "$env:DIST\node\node.exe" --test --test-timeout=120000
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+  # One stable required status refuses every incomplete platform run, including skipped or cancelled jobs.
+  # It needs no checkout, repository access or project code to decide whether all three jobs succeeded.
+  distribution-checks:
+    name: distribution-checks
+    needs: [build, linux, windows]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require the build and both platform checks
+        shell: bash
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          LINUX_RESULT: ${{ needs.linux.result }}
+          WINDOWS_RESULT: ${{ needs.windows.result }}
+        run: |
+          # Only completed successful jobs satisfy the merge gate; no other result is accepted.
+          printf 'build=%s linux=%s windows=%s\n' "$BUILD_RESULT" "$LINUX_RESULT" "$WINDOWS_RESULT"
+          for result in "$BUILD_RESULT" "$LINUX_RESULT" "$WINDOWS_RESULT"; do
+            if [ "$result" != success ]; then
+              printf '%s\n' 'Distribution build and Linux/Windows checks must all succeed.' >&2
+              exit 1
+            fi
+          done

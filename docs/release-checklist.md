@@ -2,7 +2,7 @@
 
 Complete every item before tagging a release candidate. An unticked item is unfinished or has not been checked for this candidate.
 
-Every release requires the npm package and tested Linux x64 and Windows x64 distributions, with both inventories ([decisions 0032](decisions/0032-self-contained-distributions.md) and [0035](decisions/0035-require-tested-release-distributions.md)). The first candidate still needs the complete release workflow rehearsed on GitHub.
+Every release requires the npm package and tested Linux x64 and Windows x64 distributions, with both inventories ([decisions 0032](decisions/0032-self-contained-distributions.md) and [0035](decisions/0035-require-tested-release-distributions.md)). Use the [manual rehearsal](releasing.md#rehearse-without-a-release) to check the package, distribution, assembly and attestation path without creating a tag or release candidate. A rehearsal does not check tag validation or draft creation.
 
 ## Decide
 
@@ -16,6 +16,7 @@ Every release requires the npm package and tested Linux x64 and Windows x64 dist
 ## Build and check
 
 - [ ] GitHub checks pass on the exact commit being released
+- [ ] The `main` ruleset requires both `test` and `distribution-checks`; the latter requires a successful build and both platform jobs
 - [ ] Source and the installed package pass on the full browser and headless shell, and with the DocBook tools, using current Debian security updates
 - [ ] The Linux x64 and Windows x64 distributions are made from the lock file's downloads, and pass the tests on their own platform with nothing else installed
 - [ ] The package passes on Windows, with the tools from the Windows distribution
@@ -27,7 +28,9 @@ Every release requires the npm package and tested Linux x64 and Windows x64 dist
 
 - [x] Release contents agreed: npm, Linux x64 and Windows x64 packages, plus both inventories
 - [ ] Updated release workflow rehearsed locally with all three packages
-- [ ] Release workflow reviewed, and tested on GitHub with a draft release
+- [ ] Manual GitHub rehearsal passes npm tests, both platform jobs, exact-artifact assembly and attestation; record its run and commit
+- [ ] Release workflow reviewed, including the tag-only draft job
+- [ ] First tagged release passes tag validation and creates the expected GitHub draft
 - [ ] The package has our licence, and the release has its SHA-256 hash and an SBOM of its whole surface
 - [ ] Each distribution has the licence and notice files of every part, and an inventory with each file's hash, each part's version, licence and source, and what it needs from the operating system
 - [ ] Signed build provenance can be verified

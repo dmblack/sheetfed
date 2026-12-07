@@ -46,3 +46,4 @@ Do not rewrite the decision in an accepted record. Add a new record that replace
 | [0034](0034-validate-with-a-final-finisher.md) | Validate delivered PDFs with a final caller-supplied finisher | Accepted (use a final validating finisher); Implemented (helper and documentation) |
 | [0035](0035-require-tested-release-distributions.md) | Require tested npm, Linux and Windows packages in every release | Accepted; Implemented (gates, archive identity and assembly). Complete GitHub release rehearsal pending |
 | [0036](0036-publish-the-supported-input-contract.md) | Publish supported inputs and core/default-markings job schemas | Accepted; Implemented (documentation, packaged schemas and tests) |
+| [0037](0037-rehearse-releases-and-require-distributions.md) | Rehearse release assembly without a release and require distribution checks before merging | Accepted; Implemented (manual workflow and final distribution gate). GitHub rehearsal and ruleset verification pending |

@@ -1,6 +1,6 @@
 /**
  * @file Creates release/ from the tested npm package and both tested platform distributions.
- * @example node ci/release/package.js VERSION tested-package build-info.json test.log bundles
+ * @example node ci/release/package.js VERSION tested-package build-info.json test.log bundles [release-context.json]
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -8,9 +8,10 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { extractSection } from './changelog.js'
+import { releaseContext, rehearsalChangelog } from './context.js'
 import { verifyDistributions } from './distributions.js'
 
-const [version, dist, infoFile, logFile, bundles] = process.argv.slice(2)
+const [version, dist, infoFile, logFile, bundles, contextFile] = process.argv.slice(2)
 assert.match(version ?? '', /^[A-Za-z0-9._-]+$/, 'The version is not valid.')
 assert.ok(bundles, 'Release packaging requires tested Linux and Windows distributions.')
 const info = JSON.parse(readFileSync(infoFile, 'utf8'))
@@ -25,12 +26,32 @@ const tested = new RegExp(`^([0-9a-f]{64}) {2}dist/${name.replace(/[.]/g, "\\.")
 assert.equal(tested, packageHash, 'This is not the package that passed the tests.')
 const packaged = JSON.parse(execFileSync('tar', ['-xzOf', join(dist, name), 'package/package.json']).toString())
 assert.equal(packaged.version, version, 'The package does not have the release\'s version.')
-// make release adds the release's section to CHANGELOG.md before it is tagged.
-const section = extractSection(version)
+const commit = git('rev-parse', 'HEAD')
+
+/**
+ * Context-aware workflow assembly binds its notes to the tested package and the current GitHub event.
+ * Manual five-argument assembly retains the checkout changelog behavior for existing tooling.
+ */
+let context
+let notes
+if (contextFile) {
+  context = JSON.parse(readFileSync(contextFile, 'utf8'))
+  assert.deepEqual(context, releaseContext(), 'Release context does not match the current workflow run.')
+  assert.equal(context.version, version, 'Release context has the wrong package version.')
+  assert.equal(context.commit, commit, 'Release context has the wrong checkout commit.')
+  notes = readFileSync(join(dist, 'CHANGELOG.md'))
+  const packagedNotes = execFileSync('tar', ['-xzOf', join(dist, name), 'package/CHANGELOG.md'])
+  assert.ok(notes.equals(packagedNotes), 'Tested release notes differ from the npm package changelog.')
+  const expectedNotes = context.kind === 'rehearsal'
+    ? Buffer.from(rehearsalChangelog(context)) : readFileSync('CHANGELOG.md')
+  assert.ok(notes.equals(expectedNotes), context.kind === 'rehearsal'
+    ? 'Rehearsal notes do not match the current workflow run.' : 'Release notes differ from the checkout changelog.')
+}
+/** Extracts only the requested section after the complete tested notes and event identity have been checked. */
+const section = notes === undefined ? extractSection(version) : extractSection(version, notes.toString('utf8'))
 assert.ok(section !== null, `CHANGELOG.md has no section for ${version}. Run make release first.`)
 
 /** All artifact identities and archive contents are checked before creating any release output. */
-const commit = git('rev-parse', 'HEAD')
 const distributions = verifyDistributions(join(dist, name), bundles, commit, version)
 
 mkdirSync('release') // Stops if the folder exists, so old files cannot be included.
@@ -45,6 +66,7 @@ const files = readdirSync('release').sort().map((name) => {
 })
 writeJson('manifest.json', {
   ...info, version, commit, distributions,
+  ...(context === undefined ? {} : { release: context }),
   ...(process.env.SHEETFED_PACKAGE_ARTIFACT_ID && process.env.SHEETFED_DISTRIBUTION_ARTIFACT_ID ? {
     artifacts: { package: process.env.SHEETFED_PACKAGE_ARTIFACT_ID, distributions: process.env.SHEETFED_DISTRIBUTION_ARTIFACT_ID }
   } : {}),

@@ -7,16 +7,26 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release-rehearsal:
+        description: Rehearse the full release pipeline without creating a tag or release
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Ordinary CI can supersede older tests without cancelling a release rehearsal on the same branch.
+  group: ci-${{ github.ref }}-${{ inputs.release-rehearsal && 'rehearsal' || 'test' }}
+  cancel-in-progress: ${{ !inputs.release-rehearsal }}
 
 jobs:
+  # The normal required test remains unchanged for every pull request and ordinary manual run.
   test:
+    # A skipped rehearsal placeholder must never satisfy the required status named test.
+    name: ${{ github.event_name == 'workflow_dispatch' && inputs.release-rehearsal && 'ordinary-tests-not-requested' || 'test' }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.release-rehearsal) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -36,3 +46,14 @@ jobs:
           --cap-drop=ALL --security-opt=no-new-privileges
           --security-opt=seccomp=unconfined --security-opt=apparmor=unconfined
           sheetfed-ci
+
+  # Bootstrap rehearsals before release.yml reaches main, using the same reusable pipeline and no release writes.
+  release-rehearsal:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.release-rehearsal }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release-build.yml
+    with:
+      rehearsal: true
