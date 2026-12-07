@@ -6,16 +6,16 @@ It is a thin layer with no npm runtime dependencies. The caller supplies everyth
 
 Sheetfed only publishes. It does not convert source content, or store, archive or otherwise manage documents. See the [mission](docs/mission.md) for its scope and why it exists.
 
-**Status:** working prototype. All tests pass on Linux with Node 26, using Debian's `chromium` and `chromium-headless-shell` 156.0.8078.114, and Debian's FOP 2.10, Saxon HE 9.9, Jing 20181222 and DocBook XSL 1.79.2. The job format may change. See the [design decisions](docs/decisions/README.md) and [release checklist](docs/release-checklist.md).
+**Status:** working prototype preparing its first release candidate. The source and installed package passed with Chromium and Chromium headless shell, and the Linux and Windows distributions passed their native checks. See the [recorded rehearsal evidence](docs/decisions/0037-rehearse-releases-and-require-distributions.md#verification) for the exact tested source and scope. The job format may change. See the [design decisions](docs/decisions/README.md) and [release checklist](docs/release-checklist.md).
 
 ## Install
 
-Releases require an npm package plus self-contained Linux x64 and Windows x64 distributions, attached to the same [GitHub release](https://github.com/dmblack/sheetfed/releases). The platform distributions include Node and the DocBook tools and fonts; HTML still needs a caller-supplied Chromium. The updated release workflow awaits its GitHub rehearsal. See [packaging and releasing](docs/releasing.md).
+Releases require an npm package plus self-contained Linux x64 and Windows x64 distributions, attached to the same [GitHub release](https://github.com/dmblack/sheetfed/releases). The platform distributions include Node and the DocBook tools and fonts; HTML still needs a caller-supplied Chromium. The complete release rehearsal passed, including native Linux and Windows tests, assembly and independent provenance verification. A Windows 11 x64 DocBook sample also matched the Linux reference; clean desktop installation, paths containing spaces and optional desktop exports remain RC validation work. See the [recorded evidence](docs/decisions/0037-rehearse-releases-and-require-distributions.md#verification) and [packaging and releasing](docs/releasing.md).
 
-The npm package is not on the npm registry. It needs Node 26 or later, and has no dependencies:
+The first candidate's download URL below becomes available when that RC is published. The npm package is not on the npm registry. It needs Node 26 or later, and has no dependencies:
 
 ```sh
-npm install https://github.com/dmblack/sheetfed/releases/download/2026.12.5-rc.1/sheetfed-2026.12.5-rc.1.tgz
+npm install https://github.com/dmblack/sheetfed/releases/download/2026.12.7-rc.1/sheetfed-2026.12.7-rc.1.tgz
 ```
 
 Then use `npx sheetfed` for the command line, and `import { publish } from 'sheetfed'` for the library, with `sheetfed/fop`, `sheetfed/chromium` and `sheetfed/markings`. The examples below run from a checkout of the source instead. See [packaging and releasing](docs/releasing.md).

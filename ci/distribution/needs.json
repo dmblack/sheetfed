@@ -22,7 +22,7 @@
   },
   "win-x64": {
     "system": "Windows 10, Windows Server 2016 or later, on x64",
-    "tested": "Not tested yet.",
+    "tested": "On 2026-12-07, rehearsal 0.0.0-rehearsal.47747988333.1 passed the bundled-launcher check with PATH restricted to Windows system folders, the native tool tests and the full suite on GitHub's Windows Server 2025 runner. An Intel/AMD x64 Windows 11 user also manually rendered the DocBook sample; all five PDF pages matched the Linux reference in raster output, text positions and embedded fonts. Clean desktop installation, paths containing spaces and optional desktop exports were not verified on that desktop.",
     "libraries": {},
     "notLoaded": {}
   }
