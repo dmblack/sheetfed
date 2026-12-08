@@ -2,15 +2,17 @@
 
 Complete each phase before taking its next action. Preparing a candidate, testing its pull request, checking its tagged draft and approving a stable release are separate steps. An unticked item is unfinished for that phase; later phases do not prevent candidate preparation.
 
-Every release requires the npm package and tested Linux x64 and Windows x64 distributions, with both inventories ([0032](decisions/0032-self-contained-distributions.md) and [0035](decisions/0035-require-tested-release-distributions.md)). The current candidate being prepared is `2026.12.8-rc.1`, including the revised README and rendered examples.
+Every release requires the npm package and tested Linux x64 and Windows x64 distributions, with both inventories ([0032](decisions/0032-self-contained-distributions.md) and [0035](decisions/0035-require-tested-release-distributions.md)). The current candidate being prepared is `2026.12.8-rc.2`, including the revised README, rendered examples and a fix for concurrent DocBook publishing.
 
-The previous candidate, `2026.12.7-rc.1`, completed its tagged workflow and independent verification of all ten draft assets; [PR #1](https://github.com/dmblack/sheetfed/pull/1) records that evidence. Its draft remains unpublished. The current candidate must repeat the PR and tagged-draft checks for its own source and assets.
+The earlier candidate, `2026.12.7-rc.1`, completed its tagged workflow and independent verification of all ten draft assets; [PR #1](https://github.com/dmblack/sheetfed/pull/1) records that evidence. Its draft remains unpublished. The current candidate must repeat the PR and tagged-draft checks for its own source and assets.
+
+Direct checks of the `2026.12.8-rc.1` Linux bundle reproduced the README's page images, layout and glyphs, but two concurrent DocBook jobs exposed FOP's shared font-cache writes: one job failed with an unexpected-EOF cache warning. A sequential retry passed. [PR #2](https://github.com/dmblack/sheetfed/pull/2) records the checks and finding. The owner requested a cache fix and another freshly tested candidate before publication. Earlier protected tags remain intact; earlier drafts are kept unpublished.
 
 The completed rehearsal applies to [c4122afe7dff4454de8994c83f74113993b9ba3f](https://github.com/dmblack/sheetfed/commit/c4122afe7dff4454de8994c83f74113993b9ba3f), tested in [run 47747988333, attempt 1](https://github.com/dmblack/sheetfed/actions/runs/47747988333/attempts/1). Its artifacts are retained for seven days. Those results and the manual samples below establish preparation evidence; the candidate's own commit and downloads need the later checks.
 
 ## RC preparation
 
-- [x] Owner authorized a new RC containing the README and examples, with publication as a prerelease after fresh checks; this does not change the individual [decision statuses](decisions/README.md)
+- [x] Owner authorized the README and examples, then the FOP cache fix in a fresh RC, with publication as a prerelease after fresh checks; this does not change the individual [decision statuses](decisions/README.md)
 - [x] Name: Sheetfed; licence: MIT; [mission](mission.md) agreed; owner chose not to do a trademark check
 - [x] Date versions agreed, such as `2026.12.7-rc.1`; PDF/A remains out of scope
 - [x] Release contents agreed: npm, Linux x64 and Windows x64 packages, plus both inventories
@@ -21,7 +23,7 @@ The completed rehearsal applies to [c4122afe7dff4454de8994c83f74113993b9ba3f](ht
 - [x] Windows 11 Intel/AMD x64 desktop published the five-page DocBook sample; its pages matched the Linux reference and were inspected visually ([details](decisions/0037-rehearse-releases-and-require-distributions.md#desktop-and-visual-checks))
 - [x] The rehearsal Linux distribution published the two-page HTML example with caller-supplied Chromium; both pages, markings, page break and numbering were inspected visually ([details](decisions/0037-rehearse-releases-and-require-distributions.md#desktop-and-visual-checks))
 - [x] First-release recovery plan recorded: there is no earlier published release to roll back to; preserve protected tags, fix forward in a new RC and verify its assets before publication ([process](releasing.md#first-release-recovery))
-- [ ] Prepare `2026.12.8-rc.1` in `CHANGELOG.md` and review its changes for readers
+- [ ] Prepare `2026.12.8-rc.2` in `CHANGELOG.md` and review its changes for readers
 
 ## Candidate PR checks
 

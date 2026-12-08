@@ -8,7 +8,7 @@ Use Node 26 or later. Install the package from the release, so that npm's lockfi
 
 ```sh
 # Install the candidate once its reviewed draft has been published.
-npm install https://github.com/dmblack/sheetfed/releases/download/2026.12.8-rc.1/sheetfed-2026.12.8-rc.1.tgz
+npm install https://github.com/dmblack/sheetfed/releases/download/2026.12.8-rc.2/sheetfed-2026.12.8-rc.2.tgz
 npx sheetfed --version
 ```
 
@@ -21,7 +21,7 @@ Put all the files from a release in one folder, then run:
 ```sh
 # Check every downloaded file, then verify the npm archive's signing workflow.
 sha256sum --check --strict SHA256SUMS
-gh attestation verify sheetfed-2026.12.8-rc.1.tgz --repo dmblack/sheetfed \
+gh attestation verify sheetfed-2026.12.8-rc.2.tgz --repo dmblack/sheetfed \
   --signer-workflow dmblack/sheetfed/.github/workflows/release-build.yml
 ```
 
@@ -47,7 +47,7 @@ You need Git, Node 26 and npm. You do not need Docker.
 # Check out the exact release source before making its npm package.
 git clone https://github.com/dmblack/sheetfed.git
 cd sheetfed
-git checkout 2026.12.8-rc.1   # Use the tag you want.
+git checkout 2026.12.8-rc.2   # Use the tag you want.
 npm run pack
 sha256sum dist/sheetfed-*.tgz
 ```
@@ -140,13 +140,13 @@ The [release checklist](release-checklist.md) separates RC preparation, candidat
 `make release` and `make tag` do the steps on your computer, like this:
 
 1. Review the checklist's RC-preparation evidence and remaining validation limits. The owner's readiness for the first RC authorizes its preparation; individual ADR statuses remain as recorded.
-2. On `development`, with no uncommitted changes, run `make release VERSION=2026.12.8-rc.1` for the current candidate. It adds a section for the release to the top of `CHANGELOG.md`, from the commits since the last release, shows it, and commits it as `chore: release <version>`. Review that section to complete RC preparation. For later candidates, `make release` chooses today's next RC. Use `FINAL=1 make release` for today's stable version after stable validation, or `make release VERSION=<version>` to choose. To see the section first, without changing anything, run `make changelog`.
+2. On `development`, with no uncommitted changes, run `make release VERSION=2026.12.8-rc.2` for the current candidate. It adds a section for the release to the top of `CHANGELOG.md`, from the commits since the last release, shows it, and commits it as `chore: release <version>`. Review that section to complete RC preparation. For later candidates, `make release` chooses today's next RC. Use `FINAL=1 make release` for today's stable version after stable validation, or `make release VERSION=<version>` to choose. To see the section first, without changing anything, run `make changelog`.
 3. Push `development`, and open a pull request to `main`:
 
    ```sh
    # Push the prepared candidate and request the required main-branch checks.
    git push origin development
-   gh pr create --base main --head development --title "Release 2026.12.8-rc.1"
+   gh pr create --base main --head development --title "Release 2026.12.8-rc.2"
    ```
 
    Complete the candidate-PR phase: the pull request must pass CI's `test` check and `distribution-checks`, and its changes and changelog must be reviewed. The latter check requires the distribution build and both native platform jobs to succeed. Merge it with a merge commit. Pushes to `development` are not tested on GitHub, so run the tests locally first, with `make test` or `make check`. This step prepares the candidate on `main`; it creates no tag or release.
