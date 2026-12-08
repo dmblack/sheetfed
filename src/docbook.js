@@ -198,11 +198,18 @@ async function readResources({ fonts, usedFonts, embedded, imageBytes, usedImage
   return resources
 }
 
-// A tool that ran but failed, such as with an error in a style, refuses the job with its messages.
+/**
+ * Refuses tool-reported input problems while preserving resource failures and process termination as runtime errors.
+ * @param {string} tool Tool name for ordinary input diagnostics.
+ * @param {function(string): string[]} problems Extracts actionable input problems from the tool output.
+ * @param {function(): Promise<string>} run Starts the selected publishing stage.
+ * @returns {Promise<string>} Output from a successful tool invocation.
+ */
 async function refuseFailure(tool, problems, run) {
   try {
     return await run()
   } catch (error) {
+    if (error?.code === 'ERR_JAVA_OUT_OF_MEMORY' || error?.signal) throw error
     if (typeof error?.output !== 'string') throw error
     const found = problems(error.output)
     refuseAll(`${tool} failed`, found.length ? found : [error.message])

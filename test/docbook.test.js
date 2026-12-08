@@ -157,18 +157,38 @@ test('a DocBook article is published with its markings, page numbers and footnot
   assert.match(pdf.toString('latin1'), /\/Sheetfed \(\{"sheetfed":"[^"]+","tools":"Apache FOP [^"]+; Saxon[^"]+; DocBook XSL [^"]+; Java [^"]+","document":"document\.xml sha256:[0-9a-f]{64}"/)
 })
 
-// It publishes twice, so it can take longer than other tests when every test runs at once.
-test('the same DocBook job with a date gives identical bytes', { timeout: 90_000 }, async () => {
+/** Repeated publication and explicit heap controls preserve the same bytes, including the PDF metadata. */
+test('the same DocBook job with a date gives identical bytes with explicit heap settings', { timeout: 120_000 }, async () => {
   const input = job(article('<section><title>One</title><para>Same.<footnote><para>Note.</para></footnote></para></section>'), {
     markings: { classification: 'OFFICIAL' }, target: { type: 'pdf', date: '2020-01-02T03:04:05Z' }
   })
   const first = await run(input)
   assert.ok(first.equals(await run(input)))
+  const limited = await readToolsFile(process.env.FOP_TOOLS, { javaInitialHeapMb: 64, javaMaxHeapMb: 512 })
+  assert.ok(first.equals(await run(input, { fop: limited })))
+  assert.doesNotMatch(first.toString('latin1'), /javaInitialHeapMb|javaMaxHeapMb|-Xms|-Xmx/)
   // FOP's dates, in the document information and its XMP metadata, are all the job's date.
   const text = first.toString('latin1')
   assert.match(text, /<dc:date>2020-01-02T03:04:05Z<\/dc:date>/)
   assert.doesNotMatch(text, /<(?:dc:date|xmp:\w+Date)>(?!2020-01-02T03:04:05Z)/)
   assert.doesNotMatch(text, /\/CreationDate \(D:(?!20200102030405Z)/)
+})
+
+/** A Java resource failure must retain its identity through the DocBook stage wrapper instead of blaming input. */
+test('Java memory exhaustion remains a runtime failure through DocBook publishing', async () => {
+  const failure = Object.assign(new Error('java.lang.OutOfMemoryError: Java heap space'), {
+    code: 'ERR_JAVA_OUT_OF_MEMORY', output: 'java.lang.OutOfMemoryError: Java heap space\n'
+  })
+  const supplied = {
+    ...tools,
+    /** Supply stable tool identities without starting subprocesses unrelated to the failing transform. */
+    async versions() { return { fop: 'Apache FOP 2.10', saxon: 'Saxon-HE 9.9', docbookXsl: '1.79.2', java: '21' } },
+    /** Input validation succeeds before the controlled transform runs out of memory. */
+    async validate() { return [] },
+    /** Simulate the same typed resource failure produced by the real command adapter. */
+    async transform() { throw failure }
+  }
+  await assert.rejects(run(job(article('<para>Resource failure.</para>')), { fop: supplied }), (error) => error === failure && !(error instanceof JobError))
 })
 
 test('each part of a book can have its own marking, and its pages show it', async () => {

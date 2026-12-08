@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { after, before, test } from 'node:test'
 
 const browser = process.env.BROWSER
@@ -42,6 +42,21 @@ function start(args, env = {}) {
 }
 const run = (args, env) => start(args, env).done
 
+/**
+ * Copies the configured real tools into a portable temporary CLI fixture with explicit caller overrides.
+ * @param {object} [settings] Overrides, such as heap values or a controlled validation command.
+ * @returns {object} Serializable tools configuration with file-relative paths resolved against the original file.
+ */
+function configuredTools(settings = {}) {
+  const file = resolve(process.env.FOP_TOOLS)
+  const configured = JSON.parse(readFileSync(file, 'utf8'))
+  /** Preserve PATH commands and absolute paths while resolving movable distribution resources. */
+  const local = (value) => typeof value === 'string' && /^\.\.?\//.test(value) ? resolve(dirname(file), value) : value
+  const paths = Object.fromEntries(Object.entries(configured).map(([key, value]) => [key, key === 'fonts'
+    ? value.map((font) => ({ ...font, path: local(font.path) })) : local(value)]))
+  return { ...paths, ...settings }
+}
+
 test('each kind of failure has its own exit code and leaves no PDF', async () => {
   const output = path('none.pdf')
   const args = (file) => [file, output, '--browser', browser]
@@ -75,7 +90,9 @@ test('a DocBook job needs --tools, and is published with them', { timeout: 90_00
   assert.equal(published.code, 0, published.err)
   assert.equal(published.out.subarray(0, 5).toString(), '%PDF-')
   assert.equal(existsSync(path('docbook.pdf')), false)
-  const tools = ['--tools', resolve(process.env.FOP_TOOLS)]
+  /** The normal CLI tools file can request heap flags without changing the document or its exports. */
+  writeFileSync(path('heap-tools.json'), JSON.stringify(configuredTools({ javaInitialHeapMb: 64, javaMaxHeapMb: 512 })))
+  const tools = ['--tools', path('heap-tools.json')]
   const laidOut = await run([path('docbook.json'), path('docbook.pdf'), ...tools, '--layout', path('layout.json'), '--intermediate', path('pages.if'),
     '--glyphs', path('glyphs.json'), '--resources', path('resources')])
   assert.equal(laidOut.code, 0, laidOut.err)
@@ -100,6 +117,25 @@ test('a DocBook job needs --tools, and is published with them', { timeout: 90_00
   assert.deepEqual([sameAsLayout.code, sameAsLayout.err.trim()], [2, '--intermediate must be a file of its own, not - or another output.'])
   const around = await run([path('docbook.json'), path('docbook.pdf'), ...tools, '--resources', path('')])
   assert.deepEqual([around.code, around.err.trim()], [2, '--resources must be a folder of its own, not - or another output or a folder with one in it.'])
+})
+
+/** Real subprocess output exercises runtime exit classification, diagnostic retention and temporary-file cleanup. */
+test('a Java memory failure exits with code 1 and preserves its cause before a long stack trace', async () => {
+  writeFileSync(path('memory.xml'), '<?xml version="1.0"?><article xmlns="http://docbook.org/ns/docbook" version="5.0"><title>T</title><para>Memory test.</para></article>')
+  writeFileSync(path('memory-job.json'), JSON.stringify({ document: 'memory.xml', target: { type: 'pdf' } }))
+  const diagnostic = 'java.lang.OutOfMemoryError: Java heap space\n' + Array.from({ length: 40 }, (_, index) => `  at frame${index}\n`).join('')
+  writeFileSync(path('memory-jing.cjs'), `/** Emits a controlled JVM-like failure from a real validation subprocess. */\nprocess.stderr.write(${JSON.stringify(diagnostic)}); process.exitCode = 1\n`)
+  writeFileSync(path('memory-tools.json'), JSON.stringify(configuredTools({
+    javaInitialHeapMb: 0, javaMaxHeapMb: 0, jing: process.execPath, docbookRng: path('memory-jing.cjs')
+  })))
+  const result = await run([path('memory-job.json'), path('memory.pdf'), '--tools', path('memory-tools.json')])
+  assert.equal(result.code, 1, result.err)
+  assert.match(result.err, /ran out of memory/)
+  assert.match(result.err, /java\.lang\.OutOfMemoryError: Java heap space/)
+  assert.match(result.err, /frame39/)
+  assert.doesNotMatch(result.err, /frame0\b/)
+  assert.equal(existsSync(path('memory.pdf')), false)
+  assert.deepEqual(readdirSync(temp).filter((name) => name.startsWith('sheetfed-docbook-')), [])
 })
 
 test('help and version go to standard output', async () => {
