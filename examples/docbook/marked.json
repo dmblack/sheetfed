@@ -1,0 +1,10 @@
+{
+  "document": "document.xml",
+  "styles": {
+    "parameters": { "body.font.master": 11 },
+    "attributeSets": { "section.title.level1.properties": { "color": "#1F3864" } }
+  },
+  "page": { "size": "A4", "margins": "20mm", "numbers": true },
+  "markings": { "classification": "UNOFFICIAL" },
+  "target": { "type": "pdf", "date": "2026-12-01T00:00:00Z" }
+}
