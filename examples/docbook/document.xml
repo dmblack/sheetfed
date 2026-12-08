@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<book xmlns="http://docbook.org/ns/docbook" version="5.0" xml:lang="en">
+  <info>
+    <title>Example document</title>
+  </info>
+  <chapter xml:id="overview">
+    <title>Overview</title>
+    <para>This DocBook 5 example demonstrates structured publishing. Its styling is supplied separately, as data in the job.</para>
+    <section xml:id="contents">
+      <title>What the document contains</title>
+      <itemizedlist>
+        <listitem><para>Chapters and sections, with a table of contents and page numbers.</para></listitem>
+        <listitem><para>Tables, lists and footnotes.<footnote><para>Footnotes are printed at the bottom of the page.</para></footnote></para></listitem>
+        <listitem><para>Cross-references, such as the one to <xref linkend="annex"/>.</para></listitem>
+      </itemizedlist>
+      <table xml:id="settings">
+        <title>Job settings used by this example</title>
+        <tgroup cols="2">
+          <thead>
+            <row><entry>Setting</entry><entry>Value</entry></row>
+          </thead>
+          <tbody>
+            <row><entry>Page size</entry><entry>A4, with 20 mm margins</entry></row>
+            <row><entry>Page numbers</entry><entry>At the bottom right of each page</entry></row>
+            <row><entry>Date in the PDF</entry><entry>1 December 2026</entry></row>
+          </tbody>
+        </tgroup>
+      </table>
+    </section>
+  </chapter>
+  <appendix xml:id="annex">
+    <title>Annex</title>
+    <para>An appendix starts a new page. A job can turn its pages to landscape, or give it a marking of its own.</para>
+  </appendix>
+</book>

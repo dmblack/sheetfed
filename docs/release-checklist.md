@@ -2,13 +2,15 @@
 
 Complete each phase before taking its next action. Preparing a candidate, testing its pull request, checking its tagged draft and approving a stable release are separate steps. An unticked item is unfinished for that phase; later phases do not prevent candidate preparation.
 
-Every release requires the npm package and tested Linux x64 and Windows x64 distributions, with both inventories ([0032](decisions/0032-self-contained-distributions.md) and [0035](decisions/0035-require-tested-release-distributions.md)). The first candidate being prepared is `2026.12.7-rc.1`.
+Every release requires the npm package and tested Linux x64 and Windows x64 distributions, with both inventories ([0032](decisions/0032-self-contained-distributions.md) and [0035](decisions/0035-require-tested-release-distributions.md)). The current candidate being prepared is `2026.12.8-rc.1`, including the revised README and rendered examples.
+
+The previous candidate, `2026.12.7-rc.1`, completed its tagged workflow and independent verification of all ten draft assets; [PR #1](https://github.com/dmblack/sheetfed/pull/1) records that evidence. Its draft remains unpublished. The current candidate must repeat the PR and tagged-draft checks for its own source and assets.
 
 The completed rehearsal applies to [c4122afe7dff4454de8994c83f74113993b9ba3f](https://github.com/dmblack/sheetfed/commit/c4122afe7dff4454de8994c83f74113993b9ba3f), tested in [run 47747988333, attempt 1](https://github.com/dmblack/sheetfed/actions/runs/47747988333/attempts/1). Its artifacts are retained for seven days. Those results and the manual samples below establish preparation evidence; the candidate's own commit and downloads need the later checks.
 
 ## RC preparation
 
-- [x] Owner confirmed readiness to prepare the first RC; this does not change the individual [decision statuses](decisions/README.md)
+- [x] Owner authorized a new RC containing the README and examples, with publication as a prerelease after fresh checks; this does not change the individual [decision statuses](decisions/README.md)
 - [x] Name: Sheetfed; licence: MIT; [mission](mission.md) agreed; owner chose not to do a trademark check
 - [x] Date versions agreed, such as `2026.12.7-rc.1`; PDF/A remains out of scope
 - [x] Release contents agreed: npm, Linux x64 and Windows x64 packages, plus both inventories
@@ -19,7 +21,7 @@ The completed rehearsal applies to [c4122afe7dff4454de8994c83f74113993b9ba3f](ht
 - [x] Windows 11 Intel/AMD x64 desktop published the five-page DocBook sample; its pages matched the Linux reference and were inspected visually ([details](decisions/0037-rehearse-releases-and-require-distributions.md#desktop-and-visual-checks))
 - [x] The rehearsal Linux distribution published the two-page HTML example with caller-supplied Chromium; both pages, markings, page break and numbering were inspected visually ([details](decisions/0037-rehearse-releases-and-require-distributions.md#desktop-and-visual-checks))
 - [x] First-release recovery plan recorded: there is no earlier published release to roll back to; preserve protected tags, fix forward in a new RC and verify its assets before publication ([process](releasing.md#first-release-recovery))
-- [ ] Prepare `2026.12.7-rc.1` in `CHANGELOG.md` and review its changes for readers
+- [ ] Prepare `2026.12.8-rc.1` in `CHANGELOG.md` and review its changes for readers
 
 ## Candidate PR checks
 
@@ -41,7 +43,7 @@ Completing this phase makes the candidate ready to tag. Preparing or merging the
 - [ ] Check the npm package's licence and SBOM, and each distribution's licences, notices, inventory and operating-system prerequisites
 - [ ] Review the draft's notes and assets, then publish an RC as a pre-release for validation, or a stable release after stable validation is complete
 
-The rehearsal verified signing and assembly; this first tagged run still needs to verify the tag and draft paths. Tagged-run recovery has not been exercised; use the fix-forward plan if it is needed.
+The previous tagged candidate verified tag validation and draft creation. After a pinned dependency download returned HTTP 429, a full rerun passed on the unchanged tag and source with fresh attempt identities. This establishes that specific full-rerun recovery; partial reruns remain unverified. Use the fix-forward plan for source or asset defects, and repeat every tagged-draft check for this candidate.
 
 ## Stable validation
 

@@ -1,0 +1,50 @@
+{
+  "fonts": [
+    {
+      "id": "Liberation Sans,normal,700",
+      "family": "Liberation Sans",
+      "style": "normal",
+      "weight": "700",
+      "name": "LiberationSans-Bold",
+      "sha256": "1b5f2da6f4cadce4c05b9ecebe3a6fcd374eb95ae443605e799f4c3287978939",
+      "file": "fonts/1b5f2da6f4cadce4c05b9ecebe3a6fcd374eb95ae443605e799f4c3287978939.ttf"
+    },
+    {
+      "id": "Liberation Sans,normal,400",
+      "family": "Liberation Sans",
+      "style": "normal",
+      "weight": "400",
+      "name": "LiberationSans",
+      "sha256": "bade59d822652f76e6941aa87b40a87c13d1cc70db98ededb5011127efafd1d3",
+      "file": "fonts/bade59d822652f76e6941aa87b40a87c13d1cc70db98ededb5011127efafd1d3.ttf"
+    },
+    {
+      "id": "Liberation Serif,normal,400",
+      "family": "Liberation Serif",
+      "style": "normal",
+      "weight": "400",
+      "name": "LiberationSerif",
+      "sha256": "9caef765d2e891c10dd73658894f01e660fe0c1c83e0bda7d6edf561d8f623d4",
+      "file": "fonts/9caef765d2e891c10dd73658894f01e660fe0c1c83e0bda7d6edf561d8f623d4.ttf"
+    },
+    {
+      "id": "Liberation Serif,italic,400",
+      "family": "Liberation Serif",
+      "style": "italic",
+      "weight": "400",
+      "name": "LiberationSerif-Italic",
+      "sha256": "de18fe26337e03241952dca46398d5b66f3c5738d080bfd284f66e67b926f597",
+      "file": "fonts/de18fe26337e03241952dca46398d5b66f3c5738d080bfd284f66e67b926f597.ttf"
+    },
+    {
+      "id": "Liberation Serif,normal,700",
+      "family": "Liberation Serif",
+      "style": "normal",
+      "weight": "700",
+      "name": "LiberationSerif-Bold",
+      "sha256": "443a4dbd694b6e4689925947b456e0532e10b19c90fa32eb39ea6c2cd9db9ebd",
+      "file": "fonts/443a4dbd694b6e4689925947b456e0532e10b19c90fa32eb39ea6c2cd9db9ebd.ttf"
+    }
+  ],
+  "images": []
+}
