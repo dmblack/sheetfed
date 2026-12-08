@@ -2,6 +2,12 @@
 
 Each release lists the commits since the release before it. A pre-release, such as 2026.12.5-rc.1, lists those since the last tag, and a release those since the last release that was not a pre-release.
 
+## 2026.12.8-rc.1 (2026-12-08)
+
+Changes since 2026.12.7-rc.1.
+
+- [5336d86](https://github.com/dmblack/sheetfed/commit/5336d86) docs: explain publishing routes and add rendered DocBook examples
+
 ## 2026.12.7-rc.1 (2026-12-07)
 
 The first release.
