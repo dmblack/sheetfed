@@ -521,13 +521,20 @@ ${turned.length ? `  <!-- Each part that the job turns, and everything in it, is
 `
 }
 
-// base is the folder that the paths of images are in.
+/**
+ * Configures FOP with only the supplied fonts and the document's resource base.
+ * @param {Array<{url: string, family: string, weight: string, style: string}>} fonts Explicit font faces.
+ * @param {string} base File URL of the folder containing the document's images.
+ * @returns {string} Complete FOP configuration XML.
+ */
 function fopConfig(fonts, base) {
   const embedded = fonts.map(({ url, family, weight, style }) =>
     `<font embed-url="${escape(url)}" kerning="yes"><font-triplet name="${escape(family)}" style="${escape(style)}" weight="${weight}"/></font>`).join('')
   return `<?xml version="1.0" encoding="UTF-8"?>
 <fop version="1.0">
   <base>${escape(base)}</base>
+  <!-- FOP's default font cache is shared across processes and can be read during another job's write. -->
+  <use-cache>false</use-cache>
   <accessibility>true</accessibility>
   <renderers>
     <renderer mime="application/pdf">

@@ -6,7 +6,7 @@ A job describes the document, styles, fonts, page settings and markings. Callers
 
 Sheetfed only publishes. Convert application data to DocBook or HTML before calling it. Writing, approving, storing and managing documents belong to the calling application. See the [mission](docs/mission.md).
 
-**Status:** working prototype. This revision targets release candidate `2026.12.8-rc.1`, including this README and the examples below. The job format may change; see the [release checklist](docs/release-checklist.md) for validation requirements, the [release evidence](https://github.com/dmblack/sheetfed/pull/1) for the previous candidate's checks, and the [design decisions](docs/decisions/README.md).
+**Status:** working prototype. This revision targets release candidate `2026.12.8-rc.2`, including this README, the examples below and a fix for concurrent DocBook publishing. The job format may change; see the [release checklist](docs/release-checklist.md) for validation requirements, the [release evidence](https://github.com/dmblack/sheetfed/pull/2) for the previous candidate's checks and finding, and the [design decisions](docs/decisions/README.md).
 
 ## Install
 
@@ -22,12 +22,12 @@ Each [GitHub release](https://github.com/dmblack/sheetfed/releases) has three pa
 
 ```sh
 # Linux: publish a DocBook job with the unpacked distribution's tools.
-./sheetfed-2026.12.8-rc.1-linux-x64/bin/sheetfed job.json out.pdf
+./sheetfed-2026.12.8-rc.2-linux-x64/bin/sheetfed job.json out.pdf
 ```
 
 ```powershell
 # Windows PowerShell: publish a DocBook job with the bundled tools.
-.\sheetfed-2026.12.8-rc.1-win-x64\bin\sheetfed.cmd job.json out.pdf
+.\sheetfed-2026.12.8-rc.2-win-x64\bin\sheetfed.cmd job.json out.pdf
 ```
 
 The distributions do not include the examples. To try one, download [examples/docbook](examples/docbook) from this repository. Installing on a clean computer, and on Windows using folders whose names contain spaces, have not been tested yet.
@@ -36,7 +36,7 @@ The distributions do not include the examples. To try one, download [examples/do
 
 ```sh
 # Install the library and CLI once this RC has been published.
-npm install https://github.com/dmblack/sheetfed/releases/download/2026.12.8-rc.1/sheetfed-2026.12.8-rc.1.tgz
+npm install https://github.com/dmblack/sheetfed/releases/download/2026.12.8-rc.2/sheetfed-2026.12.8-rc.2.tgz
 ```
 
 Then use `npx sheetfed` for the command line, and `import { publish } from 'sheetfed'` for the library. The tool adapters are `sheetfed/fop` and `sheetfed/chromium`, and the default markings are `sheetfed/markings`.

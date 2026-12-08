@@ -1,13 +1,14 @@
 // Run with: FOP_TOOLS=ci/tools.json npm test   (also needs pdftotext from Poppler)
 // FOP_TOOLS is a tools file: JSON with the paths that fop() in src/fop.js takes, read by readToolsFile().
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 import { createServer } from 'node:http'
 import { deflateSync } from 'node:zlib'
 import { after, before, test } from 'node:test'
@@ -41,6 +42,103 @@ const style = (name, body) => {
 const run = (input, options = {}) => publish(input, { fop: tools, root, policies: [], ...options })
 const pages = (pdf) => execFileSync('pdftotext', ['-eol', 'unix', '-layout', '-', '-'], { input: pdf }).toString().split('\f').slice(0, -1)
 const lines = (page) => page.split('\n').map((line) => line.trim()).filter(Boolean)
+
+/** Runs real Java subprocesses asynchronously so concurrent publishing tests do not serialize FOP. */
+const execute = promisify(execFile)
+
+/**
+ * Uses the configured FOP jar with a private Java user.home, without changing any process environment variables.
+ * The normal adapter still supplies validation, transformation, versions and fonts; only FOP's two calls are wrapped.
+ * @param {string} home Existing private directory shared only by the jobs under test.
+ * @returns {Promise<object>} Real DocBook tools whose FOP calls use that private home.
+ */
+async function fopWithHome(home) {
+  const file = resolve(process.env.FOP_TOOLS)
+  const configured = JSON.parse(await readFile(file, 'utf8'))
+  /** Resolves relative tool paths by the same rule as readToolsFile(). */
+  const local = (path) => /^\.\.?\//.test(path) ? join(dirname(file), path) : path
+  const java = local(configured.java ?? 'java')
+  const jar = local(configured.fop)
+  assert.match(jar, /\.jar$/i, 'The cache tests need the FOP jar used by CI and the distributions.')
+  /**
+   * Runs the actual FOP jar with deterministic Java settings and an isolated cache location.
+   * @param {string[]} args FOP command-line arguments.
+   * @param {AbortSignal} [signal] Publishing cancellation signal.
+   * @returns {Promise<string>} All FOP diagnostics, still checked by publishing's normal strict warning checks.
+   */
+  async function runFop(args, signal) {
+    const { stdout, stderr } = await execute(java, [
+      `-Duser.home=${home}`, '-Djava.awt.headless=true', '-Duser.timezone=UTC', '-Duser.language=en', '-Duser.country=',
+      '-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8',
+      '-Dorg.apache.commons.logging.Log=org.apache.commons.logging.impl.SimpleLog',
+      '-Dorg.apache.commons.logging.simplelog.defaultlog=INFO', '-jar', jar, ...args
+    ], { signal, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 })
+    return `${stdout}${stderr}`.replace(/\r\n/g, '\n')
+  }
+  return {
+    ...tools,
+    /** Lays out the real FO using only this test's Java home. */
+    layout: (input, config, output, signal) => runFop(['-c', config, '-fo', input, '-if', 'application/pdf', output], signal),
+    /** Renders the real intermediate format with the same isolated Java home. */
+    render: (input, config, output, signal) => runFop(['-c', config, '-ifin', input, '-pdf', output], signal)
+  }
+}
+
+/** A damaged shared cache must not reject a valid document or be replaced, changed or deleted by publishing. */
+test('DocBook publishing ignores a corrupt user font cache without changing it', { timeout: 120_000 }, async () => {
+  const home = join(root, 'poisoned-home')
+  const cache = join(home, '.fop', 'fop-fonts.cache')
+  mkdirSync(dirname(cache), { recursive: true })
+  const poison = Buffer.from('This is a deliberately invalid serialized font cache.\n')
+  writeFileSync(cache, poison)
+  const before = statSync(cache)
+  const result = await publishWithLayout(job(article('<para xml:id="cache-text">A valid document ignores a damaged cache.</para>')),
+    { fop: await fopWithHome(home), root, policies: [] })
+  assert.equal(result.layout.pages.length, 1)
+  assert.ok(result.layout.regions.some(({ id }) => id === 'cache-text'))
+  assert.match(pages(result.pdf)[0], /A valid document ignores a damaged cache\./)
+  const supplied = tools.fonts.find(({ family, style, weight }) => family === 'Liberation Serif' && style === 'normal' && weight === '400')
+  const printed = result.resources.fonts.find(({ id }) => id === 'Liberation Serif,normal,400')
+  assert.equal(printed.name, 'LiberationSerif')
+  assert.equal(printed.sha256, createHash('sha256').update(readFileSync(supplied.path)).digest('hex'))
+  assert.ok(printed.bytes.equals(readFileSync(supplied.path)))
+  assert.ok(readFileSync(cache).equals(poison), 'Publishing must leave the existing cache bytes untouched.')
+  const after = statSync(cache)
+  for (const key of ['dev', 'ino', 'size', 'mtimeMs', 'ctimeMs']) assert.equal(after[key], before[key], `Cache ${key} changed.`)
+})
+
+/** Independent jobs may share an account while retaining their own supplied fonts, text and layout. */
+test('concurrent DocBook jobs do not create a shared user font cache', { timeout: 120_000 }, async () => {
+  const home = join(root, 'concurrent-home')
+  mkdirSync(home)
+  const isolated = await fopWithHome(home)
+  const font = tools.fonts.find(({ family, style, weight }) => family === 'DejaVu Sans' && style === 'normal' && weight === '400')
+  const fontBytes = readFileSync(font.path)
+  const fontHash = createHash('sha256').update(fontBytes).digest('hex')
+  const jobs = []
+  for (const name of ['first', 'second']) {
+    const folder = join(root, `concurrent-${name}`)
+    mkdirSync(folder)
+    writeFileSync(join(folder, 'document.xml'), article(`<para xml:id="${name}">The ${name} independent document.</para>`))
+    writeFileSync(join(folder, 'supplied.ttf'), fontBytes)
+    jobs.push({ name, folder, input: { document: 'document.xml', page: { size: 'A4', margins: '20mm', numbers: true },
+      fonts: [{ family: 'Liberation Serif', source: 'supplied.ttf' }], target: { type: 'pdf' } } })
+  }
+  /** Starts both publishing operations together, with separate job roots and the same private Java user.home. */
+  const results = await Promise.all(jobs.map(({ folder, input }) => publishWithLayout(input, { fop: isolated, root: folder, policies: [] })))
+  for (const [index, result] of results.entries()) {
+    const { name } = jobs[index]
+    assert.equal(result.layout.pages.length, 1)
+    assert.ok(result.layout.regions.some(({ id }) => id === name))
+    assert.match(pages(result.pdf)[0], new RegExp(`The ${name} independent document\\.`))
+    assert.doesNotMatch(pages(result.pdf)[0], new RegExp(`The ${name === 'first' ? 'second' : 'first'} independent document`))
+    const printed = result.resources.fonts.find(({ id }) => id === 'Liberation Serif,normal,400')
+    assert.equal(printed.name, 'DejaVuSans')
+    assert.equal(printed.sha256, fontHash)
+    assert.ok(printed.bytes.equals(fontBytes))
+  }
+  assert.equal(existsSync(join(home, '.fop', 'fop-fonts.cache')), false, 'Concurrent jobs must not create a shared font cache.')
+})
 
 test('a DocBook article is published with its markings, page numbers and footnotes', async () => {
   const pdf = await run(job(article(`<section><title>One</title><para>The first paragraph.<footnote><para>A note at the bottom.</para></footnote></para></section>`), {
