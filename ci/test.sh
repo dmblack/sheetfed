@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tests the source, then the npm package installed from its tarball, with both browsers and the DocBook tools.
+# Renders the complete NIST catalog once, then tests source and installed npm packages with both browsers.
 # Any failure stops the script. It prints the package's hash only after every test has passed.
 set -eu
 
@@ -19,6 +19,10 @@ npm install --prefix "$installed" --offline --no-audit --no-fund --ignore-script
   const { chromium } = await import('sheetfed/chromium')
   const { createMarkings } = await import('sheetfed/markings')
   for (const value of [publish, publishWithLayout, fop, chromium, createMarkings]) if (typeof value !== 'function') process.exit(1)")
+
+# Render the full public NIST fixture once, before browser tests, without other test processes sharing its memory.
+echo "== complete NIST SP 800-53 catalog with a 2048 MiB Java heap"
+npm run test:catalog
 
 for browser in /usr/bin/chromium /usr/bin/chromium-headless-shell; do
   echo "== source with $browser"

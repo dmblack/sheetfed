@@ -497,6 +497,8 @@ BROWSER=/usr/bin/chromium FOP_TOOLS=ci/tools.json npm test
 
 See [developing Sheetfed](docs/developing.md) for what the tests need, the pre-commit hook and the Docker checks, and [packaging and releasing](docs/releasing.md) for making packages and releases.
 
+The separate [NIST SP 800-53 full-catalog fixture](test/fixtures/nist-sp800-53/README.md) tests large-document rendering, including assessment procedures. Run `FOP_TOOLS=ci/tools.json npm run test:catalog`; GitHub CI also runs it once before the browser suites. Its public-domain source and licence are retained with attribution and pinned hashes, and are excluded from application packages.
+
 ## Licence
 
 Sheetfed uses the [MIT licence](LICENSE), which is in every package.

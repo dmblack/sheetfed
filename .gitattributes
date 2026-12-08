@@ -1,0 +1,3 @@
+# Preserve the exact upstream bytes, including NIST's whitespace, on every platform.
+test/fixtures/nist-sp800-53/catalog.xml -text -whitespace
+test/fixtures/nist-sp800-53/LICENSE.md -text
