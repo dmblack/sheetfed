@@ -6,7 +6,7 @@ A job describes the document, styles, fonts, page settings and markings. Callers
 
 Sheetfed only publishes. Convert application data to DocBook or HTML before calling it. Writing, approving, storing and managing documents belong to the calling application. See the [mission](docs/mission.md).
 
-**Status:** working prototype. This revision targets release candidate `2026.12.8-rc.2`, including this README, the examples below and a fix for concurrent DocBook publishing. The job format may change; see the [release checklist](docs/release-checklist.md) for validation requirements, the [release evidence](https://github.com/dmblack/sheetfed/pull/2) for the previous candidate's checks and finding, and the [design decisions](docs/decisions/README.md).
+**Status:** working prototype. This revision targets release candidate `2026.12.9-rc.1`, with configurable Java heaps, clearer memory errors, a full NIST catalog benchmark, and fixes for output aliases and BOM-encoded job scripts. The job format may change; see the [release checklist](docs/release-checklist.md) for validation requirements, the [previous release evidence](https://github.com/dmblack/sheetfed/pull/3), and the [design decisions](docs/decisions/README.md). This release targets Linux and Windows; macOS is outside its scope.
 
 ## Install
 
@@ -22,12 +22,12 @@ Each [GitHub release](https://github.com/dmblack/sheetfed/releases) has three pa
 
 ```sh
 # Linux: publish a DocBook job with the unpacked distribution's tools.
-./sheetfed-2026.12.8-rc.2-linux-x64/bin/sheetfed job.json out.pdf
+./sheetfed-2026.12.9-rc.1-linux-x64/bin/sheetfed job.json out.pdf
 ```
 
 ```powershell
 # Windows PowerShell: publish a DocBook job with the bundled tools.
-.\sheetfed-2026.12.8-rc.2-win-x64\bin\sheetfed.cmd job.json out.pdf
+.\sheetfed-2026.12.9-rc.1-win-x64\bin\sheetfed.cmd job.json out.pdf
 ```
 
 The distributions do not include the examples. To try one, download [examples/docbook](examples/docbook) from this repository. Installing on a clean computer, and on Windows using folders whose names contain spaces, have not been tested yet.
@@ -36,7 +36,7 @@ The distributions do not include the examples. To try one, download [examples/do
 
 ```sh
 # Install the library and CLI once this RC has been published.
-npm install https://github.com/dmblack/sheetfed/releases/download/2026.12.8-rc.2/sheetfed-2026.12.8-rc.2.tgz
+npm install https://github.com/dmblack/sheetfed/releases/download/2026.12.9-rc.1/sheetfed-2026.12.9-rc.1.tgz
 ```
 
 Then use `npx sheetfed` for the command line, and `import { publish } from 'sheetfed'` for the library. The tool adapters are `sheetfed/fop` and `sheetfed/chromium`, and the default markings are `sheetfed/markings`.
@@ -144,8 +144,13 @@ The tools are given in a JSON file. [ci/tools.json](ci/tools.json) has the paths
 
 - `saxon`, `jing` and `fop` are jar files, which Sheetfed runs with `java`, so no shell scripts are needed. FOP's jar must be in the same folder as its libraries, as Debian's is. `jing` and `fop` can also be commands, such as Debian's `/usr/bin/jing` and `/usr/bin/fop`.
 - A path that starts with `./` or `../` is relative to the tools file. In a program, `readToolsFile(file)` from `sheetfed/fop` reads such a file.
+- `javaInitialHeapMb` and `javaMaxHeapMb` optionally set each JVM's initial and maximum heap, in MiB (1,048,576 bytes), using `-Xms` and `-Xmx` directly on the command line. Values must be non-negative safe integers; `0` or omission leaves the corresponding option unset. When both are nonzero, the initial heap must not exceed the maximum. Nonzero heap settings require jar paths for both `jing` and `fop`, because executable wrappers manage their own JVM arguments.
 - `fonts` lists the TrueType and OpenType files that FOP may use, by family, `weight` (`normal`, `bold` or `100` to `900`) and `style` (`normal`, `italic` or `oblique`). FOP is given these and the job's `fonts`, and no others: it never looks for fonts on the computer. A job's font replaces a tools font with the same family, weight and style.
 - A family that the XSL-FO names but that no font supplies is refused, and so is a weight or style of a family that was not supplied. The default house style uses Liberation Serif, Sans and Mono, and DejaVu Sans for symbols, each in four styles. Generic families, such as `serif`, are printed with the Liberation fonts. See [decision 0030](docs/decisions/0030-every-font-is-supplied.md).
+
+For example, add `"javaInitialHeapMb": 256` and `"javaMaxHeapMb": 2048` to a tools file to request a 256 MiB initial heap and a 2 GiB maximum. CLI callers use that file with `--tools`. Library callers can supply the same settings to `fop()`, or override a tools file with `readToolsFile(file, { javaInitialHeapMb: 256, javaMaxHeapMb: 2048 })`; an override of `0` clears a file's value. Sheetfed supplies no heap environment-variable defaults or free-form JVM arguments. The settings apply to Saxon, Jing, FOP and their version probes, and are not job fields or PDF metadata. They do not change publication output identity; callers should keep them out of publication cache keys.
+
+Each heap limit applies to one JVM, and does not cap its native memory, Sheetfed's Node process or concurrent jobs. Java still inherits the caller's environment, including standard JVM option variables; control that environment when predictable sizing is required. Size the processes together for the available host memory. Java-reported memory exhaustion fails publishing with `error.code === 'ERR_JAVA_OUT_OF_MEMORY'` in the library, or exit code `1` in the CLI. Its message preserves the memory cause even when a long stack trace pushes it outside the normal last 20 lines; the library error's `output` retains the full tool output, with `exitCode` and `signal` when available. A process killed without a Java memory diagnostic is not automatically classified as out of memory.
 
 Sheetfed uses the DocBook XSL stylesheets for XSLT 1.0, not their successor xslTNG, whose print output needs a commercial formatter. See [decision 0027](docs/decisions/0027-docbook-xsl-and-fop-not-xsltng.md).
 
@@ -491,6 +496,8 @@ BROWSER=/usr/bin/chromium FOP_TOOLS=ci/tools.json npm test
 ```
 
 See [developing Sheetfed](docs/developing.md) for what the tests need, the pre-commit hook and the Docker checks, and [packaging and releasing](docs/releasing.md) for making packages and releases.
+
+The separate [NIST SP 800-53 full-catalog fixture](test/fixtures/nist-sp800-53/README.md) tests large-document rendering, including assessment procedures. Run `FOP_TOOLS=ci/tools.json npm run test:catalog`; GitHub CI also runs it once before the browser suites. Its public-domain source and licence are retained with attribution and pinned hashes, and are excluded from application packages.
 
 ## Licence
 

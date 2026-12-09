@@ -28,7 +28,8 @@ jobs:
     name: ${{ github.event_name == 'workflow_dispatch' && inputs.release-rehearsal && 'ordinary-tests-not-requested' || 'test' }}
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.release-rehearsal) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # The complete NIST catalog renders once before the two browser suites.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,7 +41,7 @@ jobs:
       # machine and test container. Do not copy them to production. See decision 0012.
       - name: Allow user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Test the source and the installed package with both browsers
+      - name: Render the NIST catalog and test both browsers and the installed package
         run: >
           docker run --rm --init --network=none --shm-size=1g
           --cap-drop=ALL --security-opt=no-new-privileges

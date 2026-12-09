@@ -5,9 +5,9 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { after, before, test } from 'node:test'
 
 const browser = process.env.BROWSER
@@ -42,6 +42,21 @@ function start(args, env = {}) {
 }
 const run = (args, env) => start(args, env).done
 
+/**
+ * Copies the configured real tools into a portable temporary CLI fixture with explicit caller overrides.
+ * @param {object} [settings] Overrides, such as heap values or a controlled validation command.
+ * @returns {object} Serializable tools configuration with file-relative paths resolved against the original file.
+ */
+function configuredTools(settings = {}) {
+  const file = resolve(process.env.FOP_TOOLS)
+  const configured = JSON.parse(readFileSync(file, 'utf8'))
+  /** Preserve PATH commands and absolute paths while resolving movable distribution resources. */
+  const local = (value) => typeof value === 'string' && /^\.\.?\//.test(value) ? resolve(dirname(file), value) : value
+  const paths = Object.fromEntries(Object.entries(configured).map(([key, value]) => [key, key === 'fonts'
+    ? value.map((font) => ({ ...font, path: local(font.path) })) : local(value)]))
+  return { ...paths, ...settings }
+}
+
 test('each kind of failure has its own exit code and leaves no PDF', async () => {
   const output = path('none.pdf')
   const args = (file) => [file, output, '--browser', browser]
@@ -75,7 +90,9 @@ test('a DocBook job needs --tools, and is published with them', { timeout: 90_00
   assert.equal(published.code, 0, published.err)
   assert.equal(published.out.subarray(0, 5).toString(), '%PDF-')
   assert.equal(existsSync(path('docbook.pdf')), false)
-  const tools = ['--tools', resolve(process.env.FOP_TOOLS)]
+  /** The normal CLI tools file can request heap flags without changing the document or its exports. */
+  writeFileSync(path('heap-tools.json'), JSON.stringify(configuredTools({ javaInitialHeapMb: 64, javaMaxHeapMb: 512 })))
+  const tools = ['--tools', path('heap-tools.json')]
   const laidOut = await run([path('docbook.json'), path('docbook.pdf'), ...tools, '--layout', path('layout.json'), '--intermediate', path('pages.if'),
     '--glyphs', path('glyphs.json'), '--resources', path('resources')])
   assert.equal(laidOut.code, 0, laidOut.err)
@@ -100,6 +117,165 @@ test('a DocBook job needs --tools, and is published with them', { timeout: 90_00
   assert.deepEqual([sameAsLayout.code, sameAsLayout.err.trim()], [2, '--intermediate must be a file of its own, not - or another output.'])
   const around = await run([path('docbook.json'), path('docbook.pdf'), ...tools, '--resources', path('')])
   assert.deepEqual([around.code, around.err.trim()], [2, '--resources must be a folder of its own, not - or another output or a folder with one in it.'])
+})
+
+/**
+ * Creates an isolated DocBook job and a directory alias usable without Windows symlink privileges.
+ * @param {import('node:test').TestContext} t Owning test, which removes all generated files after completion.
+ * @returns {{folder: string, actual: string, alias: string, job: string, tools: string[]}} Private CLI fixture.
+ */
+function outputFixture(t) {
+  const folder = mkdtempSync(join(root, 'output-paths-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  const actual = join(folder, 'actual outputs')
+  const alias = join(folder, 'aliased outputs')
+  mkdirSync(actual)
+  symlinkSync(actual, alias, process.platform === 'win32' ? 'junction' : 'dir')
+  writeFileSync(join(folder, 'document.xml'), '<article xmlns="http://docbook.org/ns/docbook" version="5.0"><title>Output paths</title><para>Independent outputs.</para></article>')
+  const job = join(folder, 'job.json')
+  writeFileSync(job, JSON.stringify({ document: 'document.xml', target: { type: 'pdf' } }))
+  return { folder, actual, alias, job, tools: ['--tools', resolve(process.env.FOP_TOOLS)] }
+}
+
+/** Real directory aliases must be rejected before a previously saved PDF or any layout output can change. */
+test('refuses aliased PDF and layout destinations before writing either file', async (t) => {
+  const f = outputFixture(t)
+  const output = join(f.actual, 'result.pdf')
+  const original = Buffer.from('EXISTING PDF MUST SURVIVE')
+  writeFileSync(output, original)
+  const rejected = await run([f.job, output, ...f.tools, '--layout', join(f.alias, 'result.pdf')])
+  assert.deepEqual([rejected.code, rejected.err.trim()], [2, '--layout must be a file of its own, not - or another output.'])
+  assert.ok(readFileSync(output).equals(original))
+  const missing = join(f.actual, 'new.pdf')
+  const unborn = await run([f.job, missing, ...f.tools, '--layout', join(f.alias, 'new.pdf')])
+  assert.equal(unborn.code, 2, unborn.err)
+  assert.equal(existsSync(missing), false)
+  assert.deepEqual(readdirSync(f.actual), ['result.pdf'])
+})
+
+/** Parent segments after aliases must follow the same filesystem semantics as the eventual output writes. */
+test('refuses output aliases containing parent-directory segments before writing', async (t) => {
+  const f = outputFixture(t)
+  const nested = join(f.actual, 'deep', 'child')
+  const alias = join(f.folder, 'nested alias')
+  mkdirSync(nested, { recursive: true })
+  symlinkSync(nested, alias, process.platform === 'win32' ? 'junction' : 'dir')
+  const parent = `${alias}${sep}..`
+  const output = join(realpathSync.native(parent), 'result.pdf')
+  const original = Buffer.from('EXISTING PDF MUST SURVIVE')
+  writeFileSync(output, original)
+  const result = await run([f.job, output, ...f.tools, '--layout', `${parent}${sep}result.pdf`])
+  assert.deepEqual([result.code, result.err.trim()], [2, '--layout must be a file of its own, not - or another output.'])
+  const resources = await run([f.job, output, ...f.tools, '--resources', parent])
+  assert.deepEqual([resources.code, resources.err.trim()], [2, '--resources must be a folder of its own, not - or another output or a folder with one in it.'])
+  assert.ok(readFileSync(output).equals(original))
+})
+
+/** Auxiliary files and resource directories use the same physical-directory checks as the main PDF. */
+test('refuses aliased auxiliary outputs and resource-directory containment', async (t) => {
+  const f = outputFixture(t)
+  const output = join(f.actual, 'result.pdf')
+  const layout = join(f.actual, 'layout.json')
+  const original = Buffer.from('EXISTING LAYOUT MUST SURVIVE')
+  writeFileSync(layout, original)
+  const duplicate = await run([f.job, output, ...f.tools, '--layout', layout, '--intermediate', join(f.alias, 'layout.json')])
+  assert.deepEqual([duplicate.code, duplicate.err.trim()], [2, '--intermediate must be a file of its own, not - or another output.'])
+  const around = await run([f.job, output, ...f.tools, '--resources', f.alias])
+  assert.deepEqual([around.code, around.err.trim()], [2, '--resources must be a folder of its own, not - or another output or a folder with one in it.'])
+  const resources = join(f.actual, 'new resources')
+  const nested = await run([f.job, join(resources, 'result.pdf'), ...f.tools, '--resources', join(f.alias, 'new resources')])
+  assert.equal(nested.code, 2, nested.err)
+  assert.ok(readFileSync(layout).equals(original))
+  assert.equal(existsSync(output), false)
+  assert.equal(existsSync(resources), false)
+})
+
+/** Independent rename destinations remain valid even if their existing files are hardlinks to one inode. */
+test('publishes independent output names through directory aliases and replaces hardlinks independently', { timeout: 120_000 }, async (t) => {
+  const f = outputFixture(t)
+  const output = join(f.actual, 'resources-old.pdf')
+  const layout = join(f.alias, 'layout.json')
+  writeFileSync(output, 'OLD SHARED CONTENT')
+  linkSync(output, layout)
+  const result = await run([f.job, output, ...f.tools, '--layout', layout, '--resources', join(f.alias, 'resources')])
+  assert.equal(result.code, 0, result.err)
+  assert.equal(readFileSync(output).subarray(0, 5).toString(), '%PDF-')
+  assert.equal(JSON.parse(readFileSync(layout, 'utf8')).pages.length, 1)
+  assert.ok(JSON.parse(readFileSync(join(f.actual, 'resources/resources.json'), 'utf8')).fonts.length > 0)
+})
+
+/** Replacing a final file symlink is independent of writing its target, as required by the CLI's atomic save. */
+test('replaces a final output symlink without treating its target as the same output', { skip: process.platform === 'win32', timeout: 120_000 }, async (t) => {
+  const f = outputFixture(t)
+  const output = join(f.actual, 'result.pdf')
+  const layout = join(f.actual, 'layout.json')
+  writeFileSync(layout, 'ORIGINAL TARGET')
+  symlinkSync(layout, output)
+  const result = await run([f.job, output, ...f.tools, '--layout', layout])
+  assert.equal(result.code, 0, result.err)
+  assert.equal(readFileSync(output).subarray(0, 5).toString(), '%PDF-')
+  assert.equal(JSON.parse(readFileSync(layout, 'utf8')).pages.length, 1)
+})
+
+/** Case behavior is measured on the actual volume, so case-sensitive macOS and Windows directories remain valid. */
+test('checks case-only output names using the destination filesystem without leaving probe files', { timeout: 120_000 }, async (t) => {
+  const f = outputFixture(t)
+  const probe = join(f.actual, 'volume-case-check')
+  writeFileSync(probe, '')
+  const ignoresCase = existsSync(join(f.actual, 'VOLUME-CASE-CHECK'))
+  rmSync(probe)
+  const output = join(f.actual, 'Case.pdf')
+  const layout = join(f.alias, 'case.pdf')
+  const result = await run([f.job, output, ...f.tools, '--layout', layout])
+  if (ignoresCase) {
+    assert.equal(result.code, 2, result.err)
+    assert.equal(existsSync(output), false)
+  } else {
+    assert.equal(result.code, 0, result.err)
+    assert.equal(readFileSync(output).subarray(0, 5).toString(), '%PDF-')
+    assert.equal(JSON.parse(readFileSync(layout, 'utf8')).pages.length, 1)
+  }
+  assert.ok(readdirSync(f.actual).every((name) => !name.startsWith('.sheetfed-output-case-')))
+})
+
+/** Existing distinct directories prove separation without requiring writes to their common ancestor. */
+test('allows case-distinct writable output directories under an unwritable shared parent', { timeout: 120_000 }, async (t) => {
+  const f = outputFixture(t)
+  const upper = join(f.folder, 'Reports')
+  const lower = join(f.folder, 'reports')
+  mkdirSync(upper)
+  if (existsSync(lower)) return t.skip('This volume aliases case-only directory names.')
+  mkdirSync(lower)
+  chmodSync(f.folder, 0o555)
+  try {
+    const output = join(upper, 'result.pdf')
+    const layout = join(lower, 'result.pdf')
+    const result = await run([f.job, output, ...f.tools, '--layout', layout])
+    assert.equal(result.code, 0, result.err)
+    assert.equal(readFileSync(output).subarray(0, 5).toString(), '%PDF-')
+    assert.equal(JSON.parse(readFileSync(layout, 'utf8')).pages.length, 1)
+  } finally {
+    chmodSync(f.folder, 0o755)
+  }
+})
+
+/** Real subprocess output exercises runtime exit classification, diagnostic retention and temporary-file cleanup. */
+test('a Java memory failure exits with code 1 and preserves its cause before a long stack trace', async () => {
+  writeFileSync(path('memory.xml'), '<?xml version="1.0"?><article xmlns="http://docbook.org/ns/docbook" version="5.0"><title>T</title><para>Memory test.</para></article>')
+  writeFileSync(path('memory-job.json'), JSON.stringify({ document: 'memory.xml', target: { type: 'pdf' } }))
+  const diagnostic = 'java.lang.OutOfMemoryError: Java heap space\n' + Array.from({ length: 40 }, (_, index) => `  at frame${index}\n`).join('')
+  writeFileSync(path('memory-jing.cjs'), `/** Emits a controlled JVM-like failure from a real validation subprocess. */\nprocess.stderr.write(${JSON.stringify(diagnostic)}); process.exitCode = 1\n`)
+  writeFileSync(path('memory-tools.json'), JSON.stringify(configuredTools({
+    javaInitialHeapMb: 0, javaMaxHeapMb: 0, jing: process.execPath, docbookRng: path('memory-jing.cjs')
+  })))
+  const result = await run([path('memory-job.json'), path('memory.pdf'), '--tools', path('memory-tools.json')])
+  assert.equal(result.code, 1, result.err)
+  assert.match(result.err, /ran out of memory/)
+  assert.match(result.err, /java\.lang\.OutOfMemoryError: Java heap space/)
+  assert.match(result.err, /frame39/)
+  assert.doesNotMatch(result.err, /frame0\b/)
+  assert.equal(existsSync(path('memory.pdf')), false)
+  assert.deepEqual(readdirSync(temp).filter((name) => name.startsWith('sheetfed-docbook-')), [])
 })
 
 test('help and version go to standard output', async () => {

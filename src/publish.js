@@ -190,17 +190,30 @@ async function refuseQuirksMode(job, evaluate) {
 }
 
 /**
- * Returns the Content-Type for a supplied file. Text must be decoded with the right encoding, or characters are
- * silently replaced. A byte order mark, or an HTML file's declared encoding, is used. Otherwise text must be
- * UTF-8. Bytes that are not valid in that encoding are refused rather than replaced.
+ * Validates supplied text and returns its Content-Type without changing the bytes served to the browser.
+ * @param {string} path Job-relative filename whose extension selects a known media type.
+ * @param {Uint8Array} bytes Original resource bytes.
+ * @returns {string|undefined} Media type with the detected charset, or undefined for an unknown extension.
  */
 function textType(path, bytes) {
   const extension = extname(path).toLowerCase()
   const type = TYPES[extension]
   if (!type?.endsWith('charset=utf-8')) return type
+  return type.replace('utf-8', decodeText(bytes, { html: extension === '.html' }).encoding)
+}
+
+/**
+ * Decodes text once using its byte order mark, optional HTML declaration, or strict UTF-8 by default.
+ * @param {Uint8Array} bytes Exact byte view to validate and decode.
+ * @param {object} [options] Content-specific encoding rules.
+ * @param {boolean} [options.html=false] Also honor HTML's declared encoding and UTF-16-without-BOM rule.
+ * @returns {{text: string, encoding: string}} Decoded text and canonical encoding used for it.
+ * @throws {Error} If the encoding is unsupported or bytes are malformed in the selected encoding.
+ */
+function decodeText(bytes, { html = false } = {}) {
   const head = Buffer.from(bytes.subarray(0, 1024)).toString('latin1')
   const mark = [['\xef\xbb\xbf', 'utf-8'], ['\xfe\xff', 'utf-16be'], ['\xff\xfe', 'utf-16le']].find(([bom]) => head.startsWith(bom))?.[1]
-  const declared = !mark && extension === '.html' ? declaredEncoding(head) : undefined
+  const declared = !mark && html ? declaredEncoding(head) : undefined
   let decoder
   try {
     decoder = new TextDecoder(mark ?? declared ?? 'utf-8', { fatal: true })
@@ -210,13 +223,13 @@ function textType(path, bytes) {
   // A declared UTF-16 encoding without a byte order mark means UTF-8 in HTML.
   if (!mark && decoder.encoding.startsWith('utf-16')) decoder = new TextDecoder('utf-8', { fatal: true })
   try {
-    decoder.decode(bytes)
+    return { text: decoder.decode(bytes), encoding: decoder.encoding }
   } catch {
     throw new Error(declared
       ? `is not valid ${decoder.encoding}, the encoding it declares. Save it as UTF-8, or declare its real encoding.`
-      : `is not valid UTF-8${extension === '.html' ? ' and does not declare another encoding' : ''}. Save it as UTF-8.`)
+      : mark ? `is not valid ${decoder.encoding}, the encoding indicated by its byte order mark. Save it as UTF-8.`
+        : `is not valid UTF-8${html ? ' and does not declare another encoding' : ''}. Save it as UTF-8.`)
   }
-  return type.replace('utf-8', decoder.encoding)
 }
 
 // Finds the encoding an HTML file declares with <meta> or an XML declaration. Two different ones are refused.
@@ -338,12 +351,13 @@ async function render(job, { send, on }, read, marks) {
   for (const path of scripts) {
     const bytes = await read(path)
     record(path, bytes)
+    let text
     try {
-      textType(path, bytes)
+      text = decodeText(bytes).text
     } catch (error) {
       throw new Error(`Could not load ${path} (${error.message})`)
     }
-    await evaluate(`${new TextDecoder().decode(bytes)}\n;undefined`)
+    await evaluate(`${text}\n;undefined`)
   }
   await evaluate('Promise.resolve(window.publishReady).then(() => document.fonts.ready).then(() => undefined)')
   check()

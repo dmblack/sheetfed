@@ -1,0 +1,29 @@
+{
+  "organization": "National Institute of Standards and Technology (NIST)",
+  "repository": "https://github.com/usnistgov/oscal-content",
+  "commit": "f0de6d8d8c059d374f15e0ae07508d82e370fc1d",
+  "path": "nist.gov/SP800-53/rev5/xml/NIST_SP-800-53_rev5_catalog.xml",
+  "version": "5.2.0",
+  "oscalVersion": "1.2.3",
+  "license": "CC0-1.0",
+  "files": {
+    "catalog.xml": {
+      "bytes": 5766532,
+      "sha256": "4181b9b7d7266c147de311290be219e251fc8a82dc210d753f52255f7b288a6d"
+    },
+    "LICENSE.md": {
+      "bytes": 2106,
+      "sha256": "9f0ddd1ed71f691bb483965a7c46e1315ab6cc28dac0426d4c3d27108aafde13"
+    }
+  },
+  "counts": {
+    "families": 20,
+    "baseControls": 324,
+    "controls": 1196,
+    "parameters": 1600,
+    "parts": 12735,
+    "paragraphs": 21274,
+    "inserts": 3026,
+    "resources": 202
+  }
+}

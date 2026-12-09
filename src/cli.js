@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { dirname, join, resolve, sep } from 'node:path'
+import { basename, dirname, join, parse, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { chromium } from './chromium.js'
 import { readToolsFile } from './fop.js'
@@ -133,6 +133,111 @@ function readFiles(values) {
   return Object.fromEntries(files)
 }
 
+/**
+ * Resolves existing path components and retains missing suffixes for destinations not yet created.
+ * @param {string} file Absolute or relative destination, or its parent directory.
+ * @returns {Promise<{path: string, existing: string}>} Canonical path and its nearest existing ancestor.
+ */
+async function outputPath(file) {
+  // Preserve parent segments until realpath resolves them after any directory symlinks or junctions.
+  let candidate = file
+  const suffix = []
+  for (;;) {
+    try {
+      const existing = await realpath(candidate)
+      return { path: join(existing, ...suffix), existing }
+    } catch (error) {
+      if (error.code !== 'ENOENT' || dirname(candidate) === candidate) throw error
+      suffix.unshift(basename(candidate))
+      candidate = dirname(candidate)
+    }
+  }
+}
+
+/**
+ * Checks actual directory case behavior only when two destination spellings could collide.
+ * @param {string} directory Existing directory in which a case-only name difference must be resolved.
+ * @returns {Promise<boolean>} Whether the filesystem aliases the probe's upper- and lowercase spellings.
+ */
+async function ignoresCase(directory) {
+  const file = join(directory, `.sheetfed-output-case-${randomUUID()}`)
+  const handle = await open(file, 'wx', 0o600)
+  try {
+    const original = await handle.stat({ bigint: true })
+    try {
+      const other = await lstat(join(directory, basename(file).toUpperCase()), { bigint: true })
+      return original.dev === other.dev && original.ino === other.ino
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+      return false
+    }
+  } finally {
+    try { await handle.close() } finally { await rm(file, { force: true }) }
+  }
+}
+
+/**
+ * Resolves case-only path differences component by component, using existing directory identities first.
+ * @param {{path: string, directory: boolean}} left Canonical destination with its original leaf spelling.
+ * @param {{path: string, directory: boolean}} right Destination whose case-folded spelling overlaps the first.
+ * @param {Map<string, Promise<boolean>>} cases Cached case probes for genuinely unresolved directory entries.
+ * @returns {Promise<boolean>} Whether all differing components refer to the same destination or containing directory.
+ */
+async function caseAliases(left, right, cases) {
+  const a = left.path.split(sep)
+  const b = right.path.split(sep)
+  const rootLength = parse(left.path).root.split(sep).length - 1
+  for (let index = rootLength; index < Math.min(a.length, b.length); index += 1) {
+    if (a[index] === b[index]) continue
+    /** Missing entries need a directory case probe; inaccessible entries retain their filesystem error. */
+    const details = async (file) => {
+      try { return await stat(file, { bigint: true }) } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+        return null
+      }
+    }
+    // Only directory components are followed: file leaves are independent atomic rename destinations.
+    if ((index < a.length - 1 || left.directory) && (index < b.length - 1 || right.directory)) {
+      const first = await details(a.slice(0, index + 1).join(sep))
+      const second = await details(b.slice(0, index + 1).join(sep))
+      if (first?.isDirectory() && second?.isDirectory()) {
+        if (first.dev !== second.dev || first.ino !== second.ino) return false
+        continue
+      }
+    }
+    const { existing } = await outputPath(a.slice(0, index).join(sep) || parse(left.path).root)
+    if (!cases.has(existing)) cases.set(existing, ignoresCase(existing))
+    if (!await cases.get(existing)) return false
+  }
+  return true
+}
+
+/**
+ * Checks identical destinations and resource-directory containment after resolving directory aliases.
+ * File leaves stay unresolved because atomic rename replaces a leaf symlink or hardlink independently.
+ * @param {Array<{name: string, file: string, directory?: boolean}>} destinations Outputs in write order.
+ * @returns {Promise<string|undefined>} Name of the first conflicting output, before publishing or output writes.
+ */
+async function conflictingOutput(destinations) {
+  const taken = []
+  const cases = new Map()
+  /** Tests containment by whole path components, including filesystem roots. */
+  const inside = (folder, file) => file.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`)
+  /** Compares a pair with the same case handling for both equality and resource containment. */
+  const overlaps = (left, right) => left.path === right.path || (left.directory && inside(left.path, right.path)) || (right.directory && inside(right.path, left.path))
+  for (const { name, file, directory = false } of destinations) {
+    if (file === '-') return name
+    const place = directory ? (await outputPath(file)).path : join((await outputPath(dirname(file))).path, basename(file))
+    const current = { path: place, directory }
+    for (const other of taken) {
+      if (overlaps(current, other)) return name
+      if (!overlaps({ ...current, path: place.toLowerCase() }, { ...other, path: other.path.toLowerCase() })) continue
+      if (await caseAliases(current, other, cases)) return name
+    }
+    taken.push(current)
+  }
+}
+
 // Write beside the target, then rename, so that a failed write never damages an existing file.
 async function save(output, bytes) {
   if (output === '-') {
@@ -167,13 +272,12 @@ async function main() {
   const extras = ['layout', 'intermediate', 'glyphs', 'resources'].filter((name) => values[name] !== undefined)
   for (const name of extras) if (!docbook) throw new UsageError(`--${name} can only be used with a DocBook document.`)
   if (values.stylesheet.length && !docbook) throw new UsageError('--stylesheet can only be used with a DocBook document.')
-  const taken = output === '-' ? [] : [resolve(output)]
-  for (const name of extras) {
-    const place = values[name] === '-' ? null : resolve(values[name])
-    if (!place || taken.some((other) => other === place || (name === 'resources' && other.startsWith(`${place}${sep}`)))) {
-      throw new UsageError(`--${name} must be a ${name === 'resources' ? 'folder' : 'file'} of its own, not - or another output${name === 'resources' ? ' or a folder with one in it' : ''}.`)
-    }
-    taken.push(place)
+  const conflict = await conflictingOutput([
+    ...(output === '-' ? [] : [{ name: 'pdf', file: output }]),
+    ...extras.map((name) => ({ name, file: values[name], directory: name === 'resources' }))
+  ])
+  if (conflict) {
+    throw new UsageError(`--${conflict} must be a ${conflict === 'resources' ? 'folder' : 'file'} of its own, not - or another output${conflict === 'resources' ? ' or a folder with one in it' : ''}.`)
   }
   const options = {
     fop: docbook ? await readTools(tools) : undefined,

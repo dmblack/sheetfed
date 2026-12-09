@@ -25,6 +25,15 @@ Run the tests on each browser you support, because these are different programs:
 
 The tests cover the command, library, content check, page layout and DocBook publishing. The layout tests read the finished PDFs and look for missing, repeated, hidden or overlapping text. They also include deliberate mistakes to check that these problems can be found. pdf-lib and Ghostscript are not in the automated tests and were only checked by hand.
 
+The [full NIST SP 800-53 catalog fixture](../test/fixtures/nist-sp800-53/README.md) provides a separate large-document render test, including assessment procedures. Its unchanged upstream XML and licence are pinned by commit and SHA-256, so the test runs offline. Run it explicitly with:
+
+```sh
+# Render the complete NIST catalog once with a 2048 MiB Java heap and report its size, time and available memory metrics.
+FOP_TOOLS=ci/tools.json npm run test:catalog
+```
+
+This test has a twelve-minute outer timeout and checks source-to-DocBook coverage before publishing, then every control heading in the finished PDF. It runs once in `ci/test.sh`, before the browser suites, rather than in `npm test` or the pre-commit browser passes. It needs no browser. The 2048 MiB setting limits Java heap; it does not limit total process/container memory or establish the memory required by an SSP. See the fixture's README for attribution, reproduction and the exact rendering scope.
+
 ## Before each commit
 
 Test locally. GitHub tests pull requests to `main` and release tags; distribution checks also run on `wip/*` pushes, and manual workflows can run rehearsals. Ordinary pushes to `development` do not run those checks.

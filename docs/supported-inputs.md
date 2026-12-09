@@ -52,11 +52,17 @@ Only `document` and `target.type` are required; the latter must be `pdf`. Unknow
 | `target.attachments` | Unique names with source filenames, plus optional media type and description. Requires a caller-supplied finisher that handles attachments |
 | Extensions | Tools, executable XSL stylesheets, policies, marking functions and finishers come from the caller, never from executable-module fields in the job |
 
+CLI output files must have distinct destinations and remain outside the `--resources` directory. The CLI checks directory symlinks and junctions before publishing, including destinations whose final names do not exist yet. Case-only name differences are checked against the destination filesystem's case behavior. Files are saved by atomic replacement, so a symlink at the final filename is replaced rather than followed.
+
 There is no schema-version field or automatic migration. Use the schemas shipped with the Sheetfed version being called. A shape check does not open a document or establish that its content is suitable for publication.
 
 ## DocBook with Apache FOP
 
 DocBook is the primary publishing route. It requires the supplied FOP tools and fonts, directly or from a platform distribution. The document must be UTF-8, in `http://docbook.org/ns/docbook`, with a document-component root accepted by Sheetfed: `set`, `book`, `part`, `reference`, `chapter`, `appendix`, `preface`, `article`, `glossary`, `bibliography`, `index`, `setindex`, `colophon`, `dedication` or `acknowledgements`. Jing validates it against the supplied DocBook schema. Invalid elements and attributes are refused through that validation; schema validity alone does not establish print support.
+
+Java heap controls are trusted tool configuration, outside the job schemas. `fop()` and `readToolsFile()` accept `javaInitialHeapMb` and `javaMaxHeapMb`: non-negative safe integers in MiB, with `0` or omission leaving each JVM option unset. An explicit initial heap cannot exceed an explicit maximum. Nonzero controls require Jing and FOP jar paths and are passed as `-Xms`/`-Xmx` to all Java invocations. Library overrides replace file values, including clearing them with `0`; CLI callers select a tools file with `--tools`. There are no Sheetfed heap environment-variable defaults or arbitrary JVM-argument settings. Heap controls are excluded from publication metadata and output identity, so callers should exclude them from publication cache keys. They limit each JVM's heap rather than total process or application memory.
+
+Java memory exhaustion reported by a failing tool is a runtime failure with library error code `ERR_JAVA_OUT_OF_MEMORY`, or CLI exit code `1`, rather than an invalid-document refusal. The error retains its full `output`, `exitCode` and termination `signal`; its message includes the memory diagnostic even when that diagnostic precedes the displayed output tail. Abrupt operating-system termination without a Java allocation diagnostic is not sufficient to classify a failure as memory exhaustion.
 
 Sheetfed's XML reader accepts ordinary escaped text and numeric character references, comments and processing instructions. DTDs, custom entities and CDATA sections are refused. Expand included content and convert CDATA to escaped text before publishing. XInclude, `xml:base`, entity-based images and file-backed text, audio or video are unsupported. The DocBook schema and stylesheets supplied as tools remain trusted caller resources.
 
@@ -79,7 +85,7 @@ The text comparison begins at XSL-FO. A source paragraph omitted by a stylesheet
 
 ## HTML with Chromium
 
-HTML remains supported with a caller-supplied Chromium connection; the supplied launcher is tested with Chromium and Chromium headless shell. Use an HTML5 doctype. Quirks mode is refused unless `allowQuirksMode` is true; limited quirks mode is allowed. `.html` documents can declare a supported encoding; without a declaration or byte order mark, text must be UTF-8. CSS and script files must be UTF-8 or have a supported byte order mark. Invalid bytes are refused.
+HTML remains supported with a caller-supplied Chromium connection; the supplied launcher is tested with Chromium and Chromium headless shell. Use an HTML5 doctype. Quirks mode is refused unless `allowQuirksMode` is true; limited quirks mode is allowed. `.html` documents can declare a supported encoding; without a declaration or byte order mark, text must be UTF-8. CSS and script files must be UTF-8 or have a supported byte order mark. Job scripts are decoded as UTF-8, UTF-16LE or UTF-16BE according to their BOM, with UTF-8 as the default, regardless of filename extension. Invalid bytes are refused before that script is executed.
 
 `styles` is an ordered list of CSS filenames. `style` sets CSS variables, and `scripts` runs job scripts before printing, waiting for `window.publishReady` when supplied. Job page settings replace general document page settings only where specified; omitted settings retain document rules and Chromium defaults. Named pages and page selectors still have their documented effects. `page.parts` is refused.
 

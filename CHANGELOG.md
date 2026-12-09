@@ -2,6 +2,16 @@
 
 Each release lists the commits since the release before it. A pre-release, such as 2026.12.5-rc.1, lists those since the last tag, and a release those since the last release that was not a pre-release.
 
+## 2026.12.9-rc.1 (2026-12-09)
+
+Changes since 2026.12.8-rc.2.
+
+- [fc661d5](https://github.com/dmblack/sheetfed/commit/fc661d5) fix: preserve filesystem semantics for output parent segments
+- [b5f9f0c](https://github.com/dmblack/sheetfed/commit/b5f9f0c) test: give DocBook rejection cases independent deadlines
+- [e47cf70](https://github.com/dmblack/sheetfed/commit/e47cf70) fix: reject aliased outputs and decode BOM job scripts
+- [3207d27](https://github.com/dmblack/sheetfed/commit/3207d27) test: add a full NIST OSCAL catalog render fixture
+- [248461c](https://github.com/dmblack/sheetfed/commit/248461c) feat: configure Java heaps and preserve memory diagnostics
+
 ## 2026.12.8-rc.2 (2026-12-08)
 
 Changes since 2026.12.8-rc.1.
