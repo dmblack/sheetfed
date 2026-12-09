@@ -139,7 +139,8 @@ function readFiles(values) {
  * @returns {Promise<{path: string, existing: string}>} Canonical path and its nearest existing ancestor.
  */
 async function outputPath(file) {
-  let candidate = resolve(file)
+  // Preserve parent segments until realpath resolves them after any directory symlinks or junctions.
+  let candidate = file
   const suffix = []
   for (;;) {
     try {
@@ -226,8 +227,7 @@ async function conflictingOutput(destinations) {
   const overlaps = (left, right) => left.path === right.path || (left.directory && inside(left.path, right.path)) || (right.directory && inside(right.path, left.path))
   for (const { name, file, directory = false } of destinations) {
     if (file === '-') return name
-    const absolute = resolve(file)
-    const place = directory ? (await outputPath(absolute)).path : join((await outputPath(dirname(absolute))).path, basename(absolute))
+    const place = directory ? (await outputPath(file)).path : join((await outputPath(dirname(file))).path, basename(file))
     const current = { path: place, directory }
     for (const other of taken) {
       if (overlaps(current, other)) return name

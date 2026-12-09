@@ -5,9 +5,9 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { after, before, test } from 'node:test'
 
 const browser = process.env.BROWSER
@@ -151,6 +151,24 @@ test('refuses aliased PDF and layout destinations before writing either file', a
   assert.equal(unborn.code, 2, unborn.err)
   assert.equal(existsSync(missing), false)
   assert.deepEqual(readdirSync(f.actual), ['result.pdf'])
+})
+
+/** Parent segments after aliases must follow the same filesystem semantics as the eventual output writes. */
+test('refuses output aliases containing parent-directory segments before writing', async (t) => {
+  const f = outputFixture(t)
+  const nested = join(f.actual, 'deep', 'child')
+  const alias = join(f.folder, 'nested alias')
+  mkdirSync(nested, { recursive: true })
+  symlinkSync(nested, alias, process.platform === 'win32' ? 'junction' : 'dir')
+  const parent = `${alias}${sep}..`
+  const output = join(realpathSync.native(parent), 'result.pdf')
+  const original = Buffer.from('EXISTING PDF MUST SURVIVE')
+  writeFileSync(output, original)
+  const result = await run([f.job, output, ...f.tools, '--layout', `${parent}${sep}result.pdf`])
+  assert.deepEqual([result.code, result.err.trim()], [2, '--layout must be a file of its own, not - or another output.'])
+  const resources = await run([f.job, output, ...f.tools, '--resources', parent])
+  assert.deepEqual([resources.code, resources.err.trim()], [2, '--resources must be a folder of its own, not - or another output or a folder with one in it.'])
+  assert.ok(readFileSync(output).equals(original))
 })
 
 /** Auxiliary files and resource directories use the same physical-directory checks as the main PDF. */
