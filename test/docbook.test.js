@@ -327,17 +327,42 @@ test('text that a style prints in a margin is refused', async () => {
     && /page 1 shows "In the margin\s*OFFICIAL\s*1 \/ 1" at the bottom, but should show only "OFFICIAL" and "1 \/ 1"/.test(error.message))
 })
 
-test('invalid DocBook, broken links and settings for HTML are refused', async () => {
+/** Each rejection gets its own deadline so concurrent Java startup cannot exhaust a shared case budget. */
+test('invalid DocBook elements are refused with their validation location', async () => {
   await assert.rejects(run(job(article('<para>Text.</para><nonsense/>'))), (error) => error instanceof JobError
     && /document\.xml is not valid DocBook 5:\n  line \d+/.test(error.message))
+})
+
+/** Jing must reject unresolved ID references before transformation or rendering can proceed. */
+test('DocBook references without a matching ID are refused', async () => {
   await assert.rejects(run(job(article('<para>See <xref linkend="nowhere"/>.</para>'))), (error) => error instanceof JobError
     && /not valid DocBook 5:\n  line \d+:\d+: error: IDREF "nowhere" without matching ID/.test(error.message))
+})
+
+/** A valid target ID still needs a usable cross-reference label from the DocBook stylesheets. */
+test('DocBook cross-references without a usable generated label are refused', async () => {
   await assert.rejects(run(job(article('<para xml:id="p1">One.</para><para>See <xref linkend="p1"/>.</para>'))), (error) => error instanceof JobError
     && /The DocBook stylesheets reported problems:[^]*xref to/i.test(error.message))
+})
+
+/** Invalid caller stylesheet instructions must retain their transformation diagnostics. */
+test('broken caller DocBook stylesheets are refused', async () => {
   await assert.rejects(run(job(article('<para>Text.</para>')), { stylesheets: [style('broken.xsl', '<xsl:template match="d:para"><xsl:nonsense/></xsl:template>')] }),
     (error) => error instanceof JobError && /The DocBook stylesheets failed:[^]*nonsense/.test(error.message))
+})
+
+/** Job scripts are an HTML capability and cannot enter the DocBook publishing path. */
+test('job scripts are refused for DocBook documents', async () => {
   await assert.rejects(run(job(article('<para>Text.</para>'), { scripts: ['layout.js'] })), /scripts can only be used with an HTML document/)
+})
+
+/** An XML filename cannot make an XHTML root pass as a DocBook document. */
+test('non-DocBook XML documents are refused', async () => {
   await assert.rejects(run(job('<html xmlns="http://www.w3.org/1999/xhtml"/>')), /must be DocBook 5/)
+})
+
+/** Declarative DocBook references may load supported images, but cannot load external text data. */
+test('DocBook textdata references are refused', async () => {
   await assert.rejects(run(job(article('<para><inlinemediaobject><textobject><textdata fileref="x.txt"/></textobject></inlinemediaobject></para>'))),
     /refers to x\.txt\. Only images can be in the document/)
 })
