@@ -199,6 +199,57 @@ test('reads UTF-16 with a byte order mark, and refuses stylesheets and scripts t
   await assert.rejects(run(job('<p>', { scripts: ['latin1.js'] })), /latin1\.js \(is not valid UTF-8\. Save it as UTF-8/)
 })
 
+/**
+ * Encodes a job script with a BOM and an explicit byte order, without relying on platform encodings.
+ * @param {string} text Script source, including any non-ASCII characters under test.
+ * @param {string} encoding UTF-8, UTF-16 little endian, or UTF-16 big endian.
+ * @returns {Buffer} Original bytes used by the publisher and its metadata hashes.
+ */
+function encodedScript(text, encoding) {
+  const bytes = Buffer.from(`\ufeff${text}`, encoding === 'utf-8' ? 'utf8' : 'utf16le')
+  return encoding === 'utf-16be' ? bytes.swap16() : bytes
+}
+
+/** Each supported BOM must preserve Unicode and the job's asynchronous ready promise in the finished PDF. */
+for (const encoding of ['utf-8', 'utf-16le', 'utf-16be']) {
+  test(`executes ${encoding} job scripts with a BOM and waits for their ready promise`, async () => {
+    const name = `script-${encoding}.js`
+    const source = `/** Completes the disposable layout asynchronously with non-ASCII text. */
+      window.publishReady = new Promise((done) => setTimeout(() => {
+        document.querySelector('p').textContent = 'Café résumé ✓'; done()
+      }, 30))`
+    writeFileSync(join(root, name), encodedScript(source, encoding))
+    const [page] = pages(await run(job('<p>Before the script.</p>', { scripts: [name] })))
+    assert.match(page, /Café résumé ✓/)
+    assert.doesNotMatch(page, /Before the script/)
+  })
+}
+
+/** Script decoding follows content and BOMs even when the filename has no JavaScript extension. */
+test('decodes a BOM-encoded job script without a recognized filename extension', async () => {
+  writeFileSync(join(root, 'layout.payload'), encodedScript('document.querySelector("p").textContent = "Résumé ✓"', 'utf-16be'))
+  const [page] = pages(await run(job('<p>Before.</p>', { scripts: ['layout.payload'] })))
+  assert.match(page, /Résumé ✓/)
+  writeFileSync(join(root, 'empty-script'), Buffer.alloc(0))
+  assert.match(pages(await run(job('<p>An empty script leaves this text.</p>', { scripts: ['empty-script'] })))[0], /An empty script leaves this text/)
+})
+
+/** Malformed byte sequences must fail decoding, including filenames which bypass network media-type detection. */
+test('refuses malformed UTF-8 and UTF-16 job scripts before evaluating them', async () => {
+  const malformed = [
+    ['truncated.payload', Buffer.from([0xe2, 0x82]), 'UTF-8'],
+    ['odd-le.js', Buffer.from([0xff, 0xfe, 0x61]), 'utf-16le'],
+    ['odd-be.js', Buffer.from([0xfe, 0xff, 0x61]), 'utf-16be'],
+    ['surrogate-le.js', Buffer.from([0xff, 0xfe, 0x00, 0xd8]), 'utf-16le'],
+    ['surrogate-be.js', Buffer.from([0xfe, 0xff, 0xd8, 0x00]), 'utf-16be']
+  ]
+  for (const [name, bytes, encoding] of malformed) {
+    writeFileSync(join(root, name), bytes)
+    await assert.rejects(run(job('<p>Unchanged.</p>', { scripts: [name] })),
+      (error) => error.message.startsWith(`Could not load ${name} (is not valid ${encoding}`))
+  }
+})
+
 const readInfo = (pdf) => Object.fromEntries(execFileSync('pdfinfo', ['-custom', '-'], { input: pdf }).toString().replace(/\r\n/g, '\n') // Windows ends lines with CR LF.
   .split('\n').map((line) => /^(\w+):\s+(.*)$/.exec(line)?.slice(1)).filter(Boolean))
 const sha256 = (text) => createHash('sha256').update(text).digest('hex')
