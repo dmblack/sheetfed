@@ -78,8 +78,9 @@ export async function publish(input, options) {
  * resources      { fonts: [{ id, family, style, weight, name, sha256, bytes }], images: [{ id, mediaType, sha256,
  *                bytes }] }: the files that the pages use. A font's id is how intermediate names it, by family,
  *                style and weight, such as "Liberation Serif,italic,400", and name is its PostScript name, as the PDF
- *                names it. An image's id is its path in the job, as intermediate names it. Each font is one that
- *                was supplied, by the job or the tools, and is checked against the fonts in the PDF.
+ *                names it. An image's id is the relative path that intermediate names, including the managed
+ *                watermark when used. Each font is supplied by the job or the tools and checked against
+ *                the fonts in the PDF.
  *
  * The layout is of the PDF before the finishers run. Only text is in a region, not borders, backgrounds or images,
  * and text that the stylesheets add, such as a list number, is in the region of the part it is printed in. If the

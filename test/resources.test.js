@@ -86,6 +86,18 @@ test('generated FO can use declared images and external hyperlinks', () => {
     images, 'file:///C:/staged%20job/document/')
 })
 
+/** Allows only the staged watermark name and only as a page body's background. */
+test('the managed watermark is limited to page body backgrounds', () => {
+  const draft = 'sheetfed-draft.png'
+  const body = `<fo:region-body background-image="url(${draft})"/>`
+  const master = `<fo:simple-page-master master-name="body-draft">${body}</fo:simple-page-master>`
+  assert.deepEqual(checkFoResources(master, [], BASE, draft), new Set(['body-draft']))
+  assert.throws(() => checkFoResources(master, [], BASE), JobError)
+  assert.throws(() => checkFoResources(body, [], BASE, draft), JobError)
+  assert.throws(() => checkFoResources(`<fo:external-graphic src="${draft}"/>`, [], BASE, draft), JobError)
+  assert.throws(() => checkFoResources(master.replace(draft, `../${draft}`), [], BASE, draft), JobError)
+})
+
 /** Rejects traversal, outside files, network URLs and undeclared local images before formatting. */
 test('generated FO cannot ask the formatter to open an undeclared resource', () => {
   for (const source of ['../outside.png', 'file:///outside/image.png', 'https://example.invalid/image.png', 'missing.png', 'url(&quot;../outside.png&quot;)']) {

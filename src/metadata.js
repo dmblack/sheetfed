@@ -1,9 +1,9 @@
 import { readPdf } from './pdf.js'
 
 /**
- * Describes how a PDF was made, briefly. For DocBook, tools names the versions of FOP, Saxon, DocBook XSL and Java. "full" records the files' names, hashes and the page and marking
- * settings. "minimal" records only the versions and the files' hashes. Names are those the job uses, never
- * paths on this machine.
+ * Describes how a PDF was made. For DocBook, tools lists the versions of FOP, Saxon, DocBook XSL and Java.
+ * "full" records file names, hashes and page, marking and watermark settings. "minimal" records only
+ * versions and file hashes. Recorded names come from the job or Sheetfed's staged assets.
  */
 export function describe(job, { version, browser, tools, hashes, stylesheets = [], images = [] }) {
   const minimal = job.metadata === 'minimal'
@@ -19,6 +19,7 @@ export function describe(job, { version, browser, tools, hashes, stylesheets = [
     if (tools && job.styles) details.styles = job.styles
     if (job.page) details.page = job.page
     if (job.markings) details.markings = job.markings
+    if (job.watermark) details.watermark = job.watermark
     if (job.allowQuirksMode) details.allowQuirksMode = true
   }
   return details

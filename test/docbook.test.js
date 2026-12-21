@@ -12,8 +12,10 @@ import { promisify } from 'node:util'
 import { createServer } from 'node:http'
 import { deflateSync } from 'node:zlib'
 import { after, before, test } from 'node:test'
+import { readLaidOutPages } from '../src/fo.js'
 import { readToolsFile } from '../src/fop.js'
 import { validate } from '../src/job.js'
+import { readPdf } from '../src/pdf.js'
 import { JobError, publish, publishWithLayout } from '../src/publish.js'
 
 let root
@@ -140,7 +142,8 @@ test('concurrent DocBook jobs do not create a shared user font cache', { timeout
   assert.equal(existsSync(join(home, '.fop', 'fop-fonts.cache')), false, 'Concurrent jobs must not create a shared font cache.')
 })
 
-test('a DocBook article is published with its markings, page numbers and footnotes', async () => {
+/** Gives the Java publishing stages time to finish during concurrent browser tests. */
+test('a DocBook article is published with its markings, page numbers and footnotes', { timeout: 90_000 }, async () => {
   const pdf = await run(job(article(`<section><title>One</title><para>The first paragraph.<footnote><para>A note at the bottom.</para></footnote></para></section>`), {
     markings: { classification: 'OFFICIAL' }, target: { type: 'pdf', date: '2026-12-01T00:00:00Z' }
   }))
@@ -647,6 +650,107 @@ test('images from the job folder are printed, with their text alternatives, and 
   assert.ok(hasColour(pdf, 1, { x: blue.x + 5, y: blue.y + 5, width: 50, height: 20 }, [0, 0, 255]))
   assert.match(pdf.toString('latin1'), /\/Alt \(A red box\)/)
   assert.match(pdf.toString('latin1'), /"document":"document\.xml sha256:[0-9a-f]{64}","images":\["pictures\/red\.png sha256:[0-9a-f]{64}","pictures\/blue\.svg sha256:[0-9a-f]{64}"\]/)
+})
+
+/** Exercises inherited draft status across page breaks, a final override and a turned draft page. */
+test('DocBook draft watermarks appear behind the right PDF pages and are exported with the layout', async () => {
+  const figure = png(40, 20, [255, 0, 0])
+  writeFileSync(join(root, 'sheetfed-draft.png'), figure)
+  const paragraphs = Array.from({ length: 60 }, (_, index) => `<para>Draft paragraph ${index + 1}.</para>`).join('')
+  const document = book(`
+    <chapter xml:id="draft"><title>Draft chapter</title>${paragraphs}</chapter>
+    <chapter xml:id="final" status="final"><title>Final chapter</title><para>Approved copy.</para></chapter>
+    <appendix xml:id="wide"><title>Draft appendix</title>
+      <mediaobject><alt>A red box</alt><imageobject><imagedata fileref="sheetfed-draft.png"/></imageobject></mediaobject>
+    </appendix>`).replace('<book ', '<book status="draft" ')
+  const input = job(document, {
+    page: { size: 'A4', margins: '20mm', numbers: true, parts: { wide: { orientation: 'landscape' } } },
+    markings: { classification: 'OFFICIAL' },
+    styles: { parameters: { 'draft.mode': 'maybe' } }
+  })
+  const { pdf, layout, intermediate, resources } = await publishWithLayout(input, { fop: tools, root, policies: [] })
+
+  /** Confirm the tools' image is distinct from a job image with the usual watermark filename. */
+  const ordinary = resources.images.find(({ id }) => id === 'sheetfed-draft.png')
+  const watermark = resources.images.find(({ id }) => id === 'sheetfed-draft-2.png')
+  const stock = await readFile(join(dirname(tools.stylesheet), '..', 'images', 'draft.png'))
+  assert.equal(resources.images.length, 2)
+  assert.deepEqual(ordinary.bytes, figure)
+  assert.equal(watermark.mediaType, 'image/png')
+  assert.deepEqual(watermark.bytes, stock)
+  assert.equal(watermark.sha256, createHash('sha256').update(stock).digest('hex'))
+  assert.ok(pdf.toString('latin1').includes(`${watermark.id} sha256:${watermark.sha256}`))
+
+  /** Compare the laid-out backgrounds with the images and margin text actually drawn in the PDF. */
+  const [{ page: firstDraft }] = layout.regions.filter(({ id }) => id === 'draft')
+  const [{ page: firstFinal }] = layout.regions.filter(({ id }) => id === 'final')
+  const [{ page: landscape }] = layout.regions.filter(({ id }) => id === 'wide')
+  assert.ok(firstFinal - firstDraft > 1)
+  assert.ok(layout.pages[landscape - 1].width > layout.pages[landscape - 1].height)
+  const laidOut = readLaidOutPages(intermediate.toString('utf8'), watermark.id)
+  const printed = readPdf(pdf)
+  const text = pages(pdf)
+  for (const { page, height } of layout.pages) {
+    const draft = page < firstFinal || page >= landscape
+    assert.equal(laidOut[page - 1].watermarks, Number(draft), `intermediate page ${page}`)
+    const images = printed.readItems(page - 1).filter(({ kind }) => kind === 'image')
+    assert.equal(images.length, Number(draft) + Number(page === landscape), `PDF page ${page}`)
+    if (draft) {
+      const [{ bottom, top }] = images
+      assert.ok(top - bottom > 200 && Math.abs(top + bottom - height) < 2, `centred background on PDF page ${page}`)
+    }
+    const pageLines = lines(text[page - 1])
+    assert.equal(pageLines[0], 'OFFICIAL')
+    assert.match(pageLines.at(-1), new RegExp(`^OFFICIAL\\s+${page} ?/ ?${layout.pages.length}$`))
+  }
+})
+
+/** Publishes every preset through the library and inspects the actual PDF and exported PNG. */
+for (const label of ['DRAFT', 'SAMPLE', 'COPY', 'CONFIDENTIAL', 'DO NOT COPY', 'DO NOT DISTRIBUTE']) {
+  test(`DocBook watermark preset ${label} is printed and exported`, { timeout: 90_000 }, async () => {
+    const section = '<chapter status="final"><title>Approved</title><para>Example content.</para></chapter>'
+    const source = label === 'DO NOT DISTRIBUTE' ? book(section) : article('<para>Example content.</para>')
+    const input = job(source, { watermark: label, styles: { parameters: { 'draft.mode': 'no' } } })
+    const { pdf, intermediate, resources } = await publishWithLayout(input, { fop: tools, root, policies: [] })
+    const name = label.toLowerCase().replaceAll(' ', '-')
+    const id = `sheetfed-${name}.png`
+    const asset = label === 'DRAFT'
+      ? join(dirname(tools.stylesheet), '..', 'images', 'draft.png')
+      : new URL(`../src/docbook/watermarks/${name}.png`, import.meta.url)
+    const bytes = await readFile(asset)
+    assert.deepEqual(resources.images, [{ id, mediaType: 'image/png', sha256: createHash('sha256').update(bytes).digest('hex'), bytes }])
+    const laidOut = readLaidOutPages(intermediate.toString('utf8'), id)
+    const printed = readPdf(pdf)
+    if (label === 'DO NOT DISTRIBUTE') assert.ok(printed.pages.length > 1)
+    assert.equal(laidOut.length, printed.pages.length)
+    /** Check the PDF image and layout draw separately on every page, including title and final pages. */
+    for (const [page, { height }] of printed.pages.entries()) {
+      assert.equal(laidOut[page].watermarks, 1)
+      const images = printed.readItems(page).filter(({ kind }) => kind === 'image')
+      assert.equal(images.length, 1)
+      const [{ top, bottom }] = images
+      assert.ok(top - bottom > 200 && Math.abs(top + bottom - height) < 2)
+    }
+    assert.ok(pdf.toString('latin1').includes(`"watermark":"${label}"`))
+  })
+}
+
+/** Simulates FOP dropping a background so the publisher must refuse the incomplete watermarked PDF. */
+test('DocBook publishing refuses a missing preset watermark', async () => {
+  const dropping = {
+    ...tools,
+    /** Runs real layout and removes the managed background from its intermediate output. */
+    async layout(input, config, output, signal) {
+      const diagnostics = await tools.layout(input, config, output, signal)
+      const intermediate = await readFile(output, 'utf8')
+      const changed = intermediate.replace(/<image [^>]*xlink:href="sheetfed-copy\.png"[^>]*\/>/, '')
+      assert.notEqual(changed, intermediate)
+      await writeFile(output, changed)
+      return diagnostics
+    }
+  }
+  const input = job(article('<para>Text for review.</para>'), { watermark: 'COPY' })
+  await assert.rejects(run(input, { fop: dropping }), /page 1 has 0 COPY watermarks; expected 1/)
 })
 
 test('images that are outside the job folder, unknown, unsafe or without a text alternative are refused', async () => {

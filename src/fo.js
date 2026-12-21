@@ -132,18 +132,21 @@ export function readExpectedText(fo) {
 }
 
 /**
- * Returns the laid-out pages in FOP's intermediate format, in order: [{ sequence, master, ids }]. sequence numbers
- * the page sequence that the page belongs to, from 0. master is the name of its page master. ids are the ids of the
- * elements that start on the page.
+ * Reads each laid-out page's sequence index, page master, starting element IDs and watermark count.
+ * @param {string} intermediate FOP's intermediate format.
+ * @param {string} [watermarkImage] Relative image filename reserved for the managed watermark.
+ * @returns {{sequence: number, master: string, ids: string[], watermarks: number}[]} Pages in layout order.
  */
-export function readLaidOutPages(intermediate) {
+export function readLaidOutPages(intermediate, watermarkImage) {
   const pages = []
   let sequence = -1
   readXml(intermediate, {
+    /** Tracks page starts and records IDs and watermark draws on their page. */
     open(name, attributes) {
       if (name === 'page-sequence') sequence += 1
-      else if (name === 'page') pages.push({ sequence, master: attributes['page-master-name'] ?? '', ids: [] })
+      else if (name === 'page') pages.push({ sequence, master: attributes['page-master-name'] ?? '', ids: [], watermarks: 0 })
       else if (name === 'id' && attributes.name && pages.length) pages.at(-1).ids.push(attributes.name)
+      else if (name === 'image' && watermarkImage && attributes['xlink:href'] === watermarkImage && pages.length) pages.at(-1).watermarks += 1
     }
   })
   return pages

@@ -3,11 +3,12 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { BASE_XSL } from './docbook/base.js'
+import { baseStylesheet } from './docbook/base.js'
 import { postScriptName } from './docbook/fonts.js'
 import { checkImage, IMAGE_PATH, imageType } from './docbook/images.js'
 import { checkFoResources } from './docbook/resources.js'
 import { checkNames, INLINE, NAMES_XSL, readNames, readStyles, roleTemplates, stylesXsl } from './docbook/styles.js'
+import { readWatermark, watermarkImageName } from './docbook/watermark.js'
 import { addTurnedPageMasters, decode, findBrokenReferences, readExpectedText, readLaidOutPages, readXml, removeLostDestinations, retargetReferences } from './fo.js'
 import { fontWeight } from './fop.js'
 import { JobError, refuseAll } from './job.js'
@@ -59,6 +60,8 @@ export async function publishDocBook(job, { tools, read, marks, signal, layout =
   }
   const source = decodeUtf8(job.document, await load(job.document))
   const document = prepareDocument(source, marks)
+  const watermarkLabel = job.watermark ?? 'DRAFT'
+  const watermarkImage = watermarkImageName(watermarkLabel, document.images)
   const page = pageGeometry(job.page)
   const turned = turnedParts(job.page?.parts, page, document)
   const versions = await tools.versions(signal)
@@ -66,7 +69,8 @@ export async function publishDocBook(job, { tools, read, marks, signal, layout =
   const folder = await mkdtemp(join(tmpdir(), 'sheetfed-docbook-'))
   try {
     const file = (name) => join(folder, name)
-    // The document and its images are in a folder of their own, so that an image cannot replace Sheetfed's files.
+    /** The document and its images have their own resource base, away from Sheetfed's generated files. */
+    const imageBase = `${pathToFileURL(file('document')).href}/`
     await mkdir(file('document'))
     const source = file('document/document.xml')
     await writeFile(source, document.text)
@@ -91,14 +95,17 @@ export async function publishDocBook(job, { tools, read, marks, signal, layout =
       refuseAll('Listing the names in the DocBook XSL stylesheets reported problems', stylesheetProblems(listed))
       refuseAll('The job\'s styles cannot be used', checkNames(styles, readNames(await readFile(file('names.txt'), 'utf8')), new Set(Object.keys(pageParameters(page)))))
     }
-    await writeFile(file('base.xsl'), BASE_XSL)
+    await writeFile(file('base.xsl'), baseStylesheet(watermarkImage))
     await writeFile(file('styles.xsl'), stylesXsl(styles))
     const imports = ['base.xsl', 'styles.xsl']
     for (const [index, bytes] of stylesheets.entries()) {
       await writeFile(file(`stylesheet-${index}.xsl`), bytes)
       imports.push(`stylesheet-${index}.xsl`)
     }
-    await writeFile(file('main.xsl'), mainStylesheet({ stylesheet: tools.stylesheet, imports, roles: styles.roles, page, marks, endId: document.endId, numbers, turned }))
+    await writeFile(file('main.xsl'), mainStylesheet({
+      stylesheet: tools.stylesheet, imports, roles: styles.roles, page, marks, endId: document.endId, numbers, turned,
+      watermark: job.watermark ? watermarkImage : undefined
+    }))
     const transformed = await refuseFailure('The DocBook stylesheets', stylesheetProblems,
       () => tools.transform(file('main.xsl'), source, file('document.fo'), signal))
     refuseAll('The DocBook stylesheets reported problems', stylesheetProblems(transformed))
@@ -111,8 +118,14 @@ export async function publishDocBook(job, { tools, read, marks, signal, layout =
     fo = `${fo.slice(0, end)}<fo:block id="${document.endId}"/>${fo.slice(end)}`
     refuseAll('Some page numbers or links refer to an id that is not in the document', findBrokenReferences(fo))
     fo = replaceGenericFamilies(fo)
-    /** Check all generated graphics before FOP has a chance to open them. */
-    checkFoResources(fo, document.images, `${pathToFileURL(file('document')).href}/`)
+    /** Check generated resources before FOP runs and stage the managed asset only if a master refers to it. */
+    const watermarkMasters = checkFoResources(fo, document.images, imageBase, watermarkImage)
+    if (watermarkMasters.size) {
+      const bytes = await readWatermark(watermarkLabel, tools.stylesheet)
+      await writeFile(file(`document/${watermarkImage}`), bytes)
+      imageBytes.set(watermarkImage, bytes)
+      hashes.set(watermarkImage, createHash('sha256').update(bytes).digest('hex'))
+    }
     await writeFile(file('document.fo'), fo)
 
     // FOP is given the job's fonts and the tools' fonts, and no others, so that every font in the PDF is one that
@@ -132,7 +145,7 @@ export async function publishDocBook(job, { tools, read, marks, signal, layout =
     const families = new Set(fonts.map(({ family }) => family.toLowerCase()))
     refuseAll('The XSL-FO names fonts that are not in the job\'s fonts or the tools\' fonts', [...namedFamilies(fo)]
       .filter((family) => !families.has(family.toLowerCase())))
-    await writeFile(file('fop.xconf'), fopConfig(fonts, `${pathToFileURL(file('document')).href}/`))
+    await writeFile(file('fop.xconf'), fopConfig(fonts, imageBase))
     const laidOut = await refuseFailure('Apache FOP', fopProblems, () => tools.layout(file('document.fo'), file('fop.xconf'), file('document.if'), signal))
     const rendered = await refuseFailure('Apache FOP', fopProblems, () => tools.render(file('document.if'), file('fop.xconf'), file('document.pdf'), signal))
     refuseAll('Apache FOP reported problems', [...fopProblems(laidOut), ...fopProblems(rendered)])
@@ -140,17 +153,25 @@ export async function publishDocBook(job, { tools, read, marks, signal, layout =
     const pdf = await readFile(file('document.pdf'))
     const laidOutBytes = await readFile(file('document.if'))
     const intermediate = laidOutBytes.toString('utf8')
-    const pages = readLaidOutPages(intermediate)
-    // FOP reports an image that it cannot read, but every image must also be on the laid-out pages.
+    const pages = readLaidOutPages(intermediate, watermarkImage)
+    /** Require a job preset on every page, or use the selected page master for status-driven drafts. */
+    refuseAll('Some pages do not have the expected watermark', pages.flatMap(({ master, watermarks }, index) => {
+      const expected = Number(job.watermark !== undefined || watermarkMasters.has(master))
+      return watermarks === expected ? [] : [`page ${index + 1} has ${watermarks} ${watermarkLabel} watermarks; expected ${expected}`]
+    }))
+    const watermarks = pages.reduce((count, page) => count + page.watermarks, 0)
+    /** FOP lists both page backgrounds and ordinary graphics as images. Check the ordinary images on their own. */
     const graphics = fo.match(/<fo:(?:external-graphic|instream-foreign-object)\b/g)?.length ?? 0
-    const placed = intermediate.match(/<(?:image|foreign-object)\b/g)?.length ?? 0
+    const placed = (intermediate.match(/<(?:image|foreign-object)\b/g)?.length ?? 0) - watermarks
     refuseAll('Some images are missing from the finished PDF', placed === graphics ? [] : [`the XSL-FO has ${graphics} images, but FOP laid out ${placed}`])
     const { printed, markings, embedded } = checkPdf(pdf, { expected: readExpectedText(fo), pages, document, marks, page, numbers })
-    if (!layout) return { pdf, tools: versions, hashes, images: [...document.images] }
+    const images = [...document.images]
+    if (watermarks) images.push(watermarkImage)
+    if (!layout) return { pdf, tools: versions, hashes, images }
     const { regions, structure, glyphs, fonts: usedFonts, images: usedImages, problems } = readRegions({ fo, intermediate, printed, ...document })
     refuseAll('The finished PDF does not match the pages that FOP laid out, so where each part is printed cannot be given', problems)
     return {
-      pdf, tools: versions, hashes, images: [...document.images], intermediate: laidOutBytes, glyphs,
+      pdf, tools: versions, hashes, images, intermediate: laidOutBytes, glyphs,
       resources: await readResources({ fonts, usedFonts, embedded, imageBytes, usedImages }),
       layout: {
         pages: printed.pages.map(({ width, height }, index) => ({ page: index + 1, width, height, marking: marks ? markings[index] || null : null })),
@@ -167,8 +188,8 @@ export async function publishDocBook(job, { tools, read, marks, signal, layout =
  * The files that FOP's laid-out pages use, so that a program can draw them without looking for fonts or images of its
  * own: { fonts: [{ id, family, style, weight, name, sha256, bytes }], images: [{ id, mediaType, sha256, bytes }] }.
  * A font's id is how FOP's laid-out pages name it, such as "Liberation Serif,italic,400", and its name is its
- * PostScript name, as the PDF names it. An image's id is its path in the job, as the laid-out pages name it. The fonts
- * are checked against the fonts in the PDF.
+ * PostScript name, as the PDF names it. An image's id is its relative path as named by FOP, including the staged
+ * watermark when used. The fonts are checked against the fonts in the PDF.
  */
 async function readResources({ fonts, usedFonts, embedded, imageBytes, usedImages }) {
   const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
@@ -192,7 +213,7 @@ async function readResources({ fonts, usedFonts, embedded, imageBytes, usedImage
   refuseAll('The fonts in the finished PDF are not the fonts that FOP laid the pages out with', problems)
   for (const id of usedImages) {
     const bytes = imageBytes.get(id)
-    if (!bytes) throw new Error(`FOP's laid-out pages have an image that the document does not: ${id}`)
+    if (!bytes) throw new Error(`FOP's laid-out pages refer to an unstaged image: ${id}`)
     resources.images.push({ id, mediaType: imageType(bytes), sha256: digest(bytes), bytes })
   }
   return resources
@@ -449,8 +470,14 @@ function pageParameters(page) {
   }
 }
 
-function mainStylesheet({ stylesheet, imports, roles, page, marks, endId, numbers, turned }) {
+/** Builds the highest-precedence stylesheet for job-controlled output settings. */
+function mainStylesheet({ stylesheet, imports, roles, page, marks, endId, numbers, turned, watermark }) {
   const params = pageParameters(page)
+  /** Reuse DocBook's background page masters for a document-wide preset. */
+  if (watermark) {
+    params['draft.mode'] = 'yes'
+    params['draft.watermark.image'] = watermark
+  }
   const named = Object.entries(marks ?? {}).filter(([name]) => name)
   let choose = ''
   if (marks && !named.length) choose = markingBlocks(marks[''])

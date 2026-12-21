@@ -49,6 +49,15 @@ git config sheetfed.tools ci/tools.json
 
 It is skipped for commits that only change documentation, and on `wip/*` branches. To skip it once, use `git commit --no-verify`.
 
+## Watermark artwork
+
+The five Sheetfed preset PNGs are checked into `src/docbook/watermarks` so the runtime needs no image generator or installed font for them. Regenerate them with Python, Pillow and the Liberation Sans Regular face from the DocBook tools.
+
+```sh
+# Rebuild the PNGs from the preset labels in the job schema.
+python3 ci/watermarks.py /usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf
+```
+
 ## Package
 
 `npm run pack` makes the npm package, `dist/sheetfed-<version>.tgz`, of `src/`, `schema/`, `LICENSE`, `README.md` and `package.json`, plus the changelog when present. It is about 0.1 MB. To test it as a user would install it:

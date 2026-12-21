@@ -57,23 +57,28 @@ export function refuseResourceSetting(kind, where, name, value) {
 }
 
 /**
- * Checks generated FO before FOP can open its resources. Only staged document images may
- * be used as graphics or backgrounds. Hyperlink destinations are not fetched by FOP.
+ * Checks generated FO before FOP can open its resources. Allows staged document images and
+ * the managed watermark on page body backgrounds. Hyperlink destinations are not fetched by FOP.
  * @param {string} fo Generated XSL-FO, before layout.
  * @param {Iterable<string>} images Paths of the images staged from the document.
  * @param {string} base File URL of the staged document folder, ending with a slash.
- * @returns {void}
+ * @param {string} [watermarkImage] Safe relative filename reserved for the managed watermark.
+ * @returns {Set<string>} Names of page masters that use the managed watermark.
  */
-export function checkFoResources(fo, images, base) {
+export function checkFoResources(fo, images, base, watermarkImage) {
   const allowed = new Set([...images].map((path) => new URL(path, base).href))
+  const watermarkUrl = watermarkImage && new URL(watermarkImage, base).href
+  const watermarkMasters = new Set()
   const problems = new Set()
   const contexts = []
   readXml(fo, {
     /** Checks each resource-bearing attribute while allowing ordinary hyperlink destinations. */
     open(name, attributes) {
       const element = name.replace(/^.*:/, '')
-      const inForeign = element === 'instream-foreign-object' || contexts.at(-1)?.foreign === true
-      contexts.push({ foreign: inForeign, style: inForeign && element === 'style' })
+      const parent = contexts.at(-1)
+      const inForeign = element === 'instream-foreign-object' || parent?.foreign === true
+      const master = name === 'fo:simple-page-master' && !inForeign ? attributes['master-name'] : undefined
+      contexts.push({ foreign: inForeign, style: inForeign && element === 'style', master })
       if (inForeign && UNSUPPORTED_FOREIGN.has(element)) problems.add(`<${name}> is not supported in an inline graphic. Supply a checked image file instead.`)
       for (const [attribute, value] of Object.entries(attributes)) {
         const local = attribute.replace(/^.*:/, '')
@@ -88,7 +93,14 @@ export function checkFoResources(fo, images, base) {
           const wrapped = /^url\(\s*(?:(["'])(.*?)\1|([^"']*?))\s*\)$/i.exec(value.trim())
           const path = wrapped ? wrapped[2] ?? wrapped[3] : value.trim()
           let permitted = false
-          try { permitted = allowed.has(new URL(path, base).href) } catch { /* An invalid URL is refused below. */ }
+          try {
+            const url = new URL(path, base).href
+            permitted = allowed.has(url)
+            if (url === watermarkUrl && parent?.master && name === 'fo:region-body' && local === 'background-image') {
+              watermarkMasters.add(parent.master)
+              permitted = true
+            }
+          } catch { /* An invalid URL is refused below. */ }
           if (!permitted) problems.add(`<${name}> ${attribute}="${value}" is not an image supplied by the document.`)
         } else if (RESOURCE_VALUE_PROPERTY.test(local) && RESOURCE_FUNCTION.test(value)) {
           problems.add(`<${name}> ${attribute}="${value}" uses a resource-loading function that is not supported here.`)
@@ -105,4 +117,5 @@ export function checkFoResources(fo, images, base) {
     }
   })
   refuseAll('The XSL-FO refers to resources that are not supplied document images', [...problems])
+  return watermarkMasters
 }

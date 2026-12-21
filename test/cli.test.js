@@ -9,6 +9,7 @@ import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, r
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { after, before, test } from 'node:test'
+import { readPdf } from '../src/pdf.js'
 
 const browser = process.env.BROWSER
 const [command, ...prefix] = process.env.SHEETFED
@@ -77,7 +78,9 @@ test('each kind of failure has its own exit code and leaves no PDF', async () =>
 // It publishes twice, so it can take longer than other tests when every test runs at once.
 test('a DocBook job needs --tools, and is published with them', { timeout: 90_000 }, async () => {
   assert.ok(process.env.FOP_TOOLS, 'Set FOP_TOOLS to a JSON file with the paths of the DocBook tools.')
-  writeFileSync(path('article.xml'), '<?xml version="1.0" encoding="UTF-8"?><article xmlns="http://docbook.org/ns/docbook" version="5.0"><title>T</title><para>From DocBook.</para></article>')
+  /** A draft status on its own keeps the default final output. */
+  const article = '<?xml version="1.0" encoding="UTF-8"?><article xmlns="http://docbook.org/ns/docbook" version="5.0" status="draft"><title>T</title><para>From DocBook.</para></article>'
+  writeFileSync(path('article.xml'), article)
   writeFileSync(path('docbook.json'), JSON.stringify({ document: 'article.xml', markings: { classification: 'OFFICIAL' }, page: { margins: '20mm' }, target: { type: 'pdf' } }))
   const without = await run([path('docbook.json'), path('docbook.pdf'), '--browser', browser])
   assert.equal(without.code, 2)
@@ -90,7 +93,13 @@ test('a DocBook job needs --tools, and is published with them', { timeout: 90_00
   assert.equal(published.code, 0, published.err)
   assert.equal(published.out.subarray(0, 5).toString(), '%PDF-')
   assert.equal(existsSync(path('docbook.pdf')), false)
-  /** The normal CLI tools file can request heap flags without changing the document or its exports. */
+  assert.equal(readPdf(published.out).readItems(0).some(({ kind }) => kind === 'image'), false)
+  /** Select a SAMPLE watermark for a final article and inspect the exported resource. */
+  writeFileSync(path('article.xml'), article.replace('status="draft"', 'status="final"'))
+  const jobWithWatermark = JSON.parse(readFileSync(path('docbook.json'), 'utf8'))
+  jobWithWatermark.watermark = 'SAMPLE'
+  writeFileSync(path('docbook.json'), JSON.stringify(jobWithWatermark))
+  /** The normal CLI tools file can request heap flags for these same publishing stages. */
   writeFileSync(path('heap-tools.json'), JSON.stringify(configuredTools({ javaInitialHeapMb: 64, javaMaxHeapMb: 512 })))
   const tools = ['--tools', path('heap-tools.json')]
   const laidOut = await run([path('docbook.json'), path('docbook.pdf'), ...tools, '--layout', path('layout.json'), '--intermediate', path('pages.if'),
@@ -105,7 +114,13 @@ test('a DocBook job needs --tools, and is published with them', { timeout: 90_00
   const texts = [...intermediate.matchAll(/<text [^>]*>([^<]*)<\/text>/g)].map(([, text]) => text)
   assert.deepEqual(glyphs[0].map((text) => text.length), texts.map((text) => [...text].length))
   const resources = JSON.parse(readFileSync(path('resources/resources.json'), 'utf8'))
-  assert.deepEqual(resources.images, [])
+  assert.equal(resources.images.length, 1)
+  const [watermark] = resources.images
+  assert.equal(watermark.id, 'sheetfed-sample.png')
+  assert.equal(watermark.mediaType, 'image/png')
+  assert.equal(watermark.file, `images/${watermark.sha256}.png`)
+  assert.match(intermediate, /<image [^>]*xlink:href="sheetfed-sample\.png"/)
+  assert.equal(createHash('sha256').update(readFileSync(path(`resources/${watermark.file}`))).digest('hex'), watermark.sha256)
   assert.ok(resources.fonts.some(({ id }) => id === 'Liberation Serif,normal,400'))
   for (const font of resources.fonts) {
     assert.equal(font.file, `fonts/${font.sha256}.ttf`)
