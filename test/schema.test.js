@@ -11,6 +11,7 @@ import core from '../schema/job.schema.json' with { type: 'json' }
 import defaults from '../schema/default-job.schema.json' with { type: 'json' }
 import { publishDocBook } from '../src/docbook.js'
 import { checkNames, readStyles } from '../src/docbook/styles.js'
+import { WATERMARK_PRESETS } from '../src/docbook/watermark.js'
 import { isDocBook, validate } from '../src/job.js'
 import { createMarkings } from '../src/markings/markings.js'
 import { publish } from '../src/publish.js'
@@ -61,6 +62,22 @@ test('schemas accept minimal jobs, the HTML example and declarative DocBook form
     target: { type: 'pdf', date: '2024-02-29T00:00:00Z', attachments: [{ name: 'source.json', source: 'data/source.json' }] }
   }))
   accept(html({ fonts: [{ family: 'Variable', source: 'font.woff2', weight: '100 900', style: 'oblique 10deg' }] }))
+})
+
+/** Keeps both schemas and the runtime aligned on the closed set of DocBook presets. */
+test('watermark presets are accepted only for DocBook jobs', () => {
+  const presets = Object.keys(WATERMARK_PRESETS)
+  assert.deepEqual(core.properties.watermark.enum, presets)
+  for (const watermark of presets) {
+    accept(docbook({ watermark }))
+    accept(docbook({ watermark }), true)
+    reject(html({ watermark }))
+    assert.throws(() => validate(html({ watermark })), /DocBook/)
+  }
+  for (const watermark of ['sample', 'EXAMPLE', 'sample.png', ['DRAFT', 'SAMPLE'], null]) {
+    reject(docbook({ watermark }))
+    assert.throws(() => validate(docbook({ watermark })), /watermark must be one of/)
+  }
 })
 
 /** Ensures typos, missing required fields and invalid nested values cannot silently pass authoring checks. */
@@ -199,6 +216,10 @@ test('npm package includes both schemas and exposes them without runtime validat
     console.log(JSON.stringify({ core, defaults }))
   `], { cwd: installed, encoding: 'utf8' })
   assert.deepEqual(JSON.parse(output), { core, defaults })
+  /** The packaged runtime needs the preset files beside its DocBook module. */
+  for (const name of Object.values(WATERMARK_PRESETS).filter((value) => value !== 'draft')) {
+    assert.ok(existsSync(join(installed, 'node_modules/sheetfed/src/docbook/watermarks', `${name}.png`)))
+  }
   assert.equal(existsSync(join(installed, 'node_modules/ajv')), false)
   assert.equal(existsSync(join(installed, 'node_modules/ajv-formats')), false)
 })

@@ -48,12 +48,16 @@ test('the expected text is each tagged element\'s own text, without headers, foo
   ])
 })
 
-test('the laid-out pages give each page\'s sequence, page master and the ids that start on it', () => {
+/** Reads page identity and counts the managed background independently of ordinary images. */
+test('the laid-out pages give each page\'s sequence, master, starting ids and watermark count', () => {
   const intermediate = `<document><header/><page-sequence><page index="0" page-master-name="first"><content><id name="a"/><text>x</text></content></page>
-    <page index="1" page-master-name="odd"><content><id name="b"/><id name="c"/></content></page></page-sequence>
+    <page index="1" page-master-name="odd-draft"><content><id name="b"/><id name="c"/>
+      <image xlink:href="sheetfed-draft.png"/><image xlink:href="figures/chart.png"/></content></page></page-sequence>
     <page-sequence><page index="2"><content/></page></page-sequence><trailer/></document>`
-  assert.deepEqual(readLaidOutPages(intermediate), [
-    { sequence: 0, master: 'first', ids: ['a'] }, { sequence: 0, master: 'odd', ids: ['b', 'c'] }, { sequence: 1, master: '', ids: [] }
+  assert.deepEqual(readLaidOutPages(intermediate, 'sheetfed-draft.png'), [
+    { sequence: 0, master: 'first', ids: ['a'], watermarks: 0 },
+    { sequence: 0, master: 'odd-draft', ids: ['b', 'c'], watermarks: 1 },
+    { sequence: 1, master: '', ids: [], watermarks: 0 }
   ])
 })
 

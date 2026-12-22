@@ -115,6 +115,7 @@ Only `document` and `target.type` are required. Unknown fields are errors, so a 
 | `fonts` | Font files to use: `family`, `source`, and optional `weight` and `style`. Publishing stops if one cannot be used. |
 | `page` | Size, orientation, margins and page numbers. DocBook can also turn parts of the document; HTML can also set `border` and `padding`. |
 | `markings` | Optional text printed at the top and bottom of each page: `classification`, `handling` and `pages` by default. See [Markings](#markings). |
+| `watermark` | Optional DocBook preset printed diagonally behind the text on every page. See [Pages, markings and images](#pages-markings-and-images). |
 | `metadata` | How much to record in the PDF's metadata: `"full"` (the default) or `"minimal"`. See [Metadata](#metadata). |
 | `target.date` | Replaces the dates that FOP or Chromium writes in the PDF, so that output can be reproduced. Whole seconds in UTC, such as `2026-12-01T00:00:00Z`. Without it, the current time is used. |
 | `target.attachments` | Files to embed: `name`, `source`, and optional `mediaType` and `description`. Needs a [finisher](#finishers). |
@@ -178,8 +179,10 @@ For what data cannot do, the caller can add XSL stylesheets with `--stylesheet <
 - `page` gives the size, orientation, margins and page numbers. The markings are printed in the top and bottom margins, and the page number as "N / M" at the bottom right.
 - `page.parts` turns the pages of parts that start new pages, such as chapters and appendices, by `xml:id`: `"parts": { "appendix-b": { "orientation": "landscape" } }`. Everything inside them is turned too. To turn only a table on its page, use DocBook's `orient="land"`.
 - A part of the document chooses a marking from `markings.pages` with DocBook's `security` attribute, such as `<appendix security="annex">`. Only the document and the parts directly inside a set, book or part, such as chapters and appendices, start new pages, so only they can have a different marking.
+- Set `"watermark": "SAMPLE"` in the job to print a diagonal watermark behind the text on every page. The presets are `DRAFT`, `SAMPLE`, `COPY`, `CONFIDENTIAL`, `DO NOT COPY` and `DO NOT DISTRIBUTE`. A job preset takes precedence over `draft.mode`.
+- For status-driven **DRAFT** pages, omit the job's `watermark`, set `styles.parameters["draft.mode"]` to `"maybe"` and mark a book, article or component that starts pages with `status="draft"`. Components inherit that status and can set `status="final"` for their own pages. Use `"yes"` to watermark the entire document or `"no"` for a final build. The default is `"no"`.
 - Images can be PNG, JPEG, GIF or SVG files in the job folder, named by their path: `<imagedata fileref="images/logo.png"/>`. Each needs an `<alt>`, which screen readers read. An SVG image cannot refer to other files, or have scripts or text of its own. Image hashes are recorded in the metadata.
-- Before FOP runs, every image and background in the XSL-FO must be one of the document's images. This applies to graphics that a caller's stylesheet adds, too. The default house style does not load external collections, generated icons or draft watermark images.
+- Before FOP runs, every image and background in the XSL-FO must resolve to a staged asset. Sheetfed takes **DRAFT** from the configured DocBook XSL installation's `images/draft.png` and ships the other presets as PNGs. It checks the watermark on each laid-out page and includes the image in the resource export when used. Caller stylesheets can use staged document images.
 - Not supported yet: XInclude and other included files, `xml:base`, DTDs, custom entities and CDATA sections. Resolve them before publishing.
 - `style`, `scripts`, `allowQuirksMode`, `page.border` and `page.padding` are only for HTML.
 
@@ -473,8 +476,8 @@ Sheetfed: {"sheetfed":"development","tools":"Apache FOP 2.10; Saxon-HE 9.9.1.5J;
 
 - `tools` gives the versions of FOP, Saxon, DocBook XSL and Java. For HTML, `browser` gives Chromium's version and the source revision it was built from.
 - Each job file is recorded with the SHA-256 hash of the bytes that were used, so a reader can check that they have the same document, images, stylesheets and scripts. For DocBook, `styles` are recorded as they are, and the caller's XSL stylesheets as `stylesheets`, by name and hash. For HTML, files that the document's files load, fonts and `style` values are not recorded.
-- Names are those the job uses, never paths on this machine.
-- `page`, `markings` and `allowQuirksMode` are copied from the job. The marking text is recorded because records and data-loss-prevention systems can read it there. It stays in the metadata even if the pages' markings are later removed.
+- Names come from the job or Sheetfed's staged watermark assets. The watermark asset's hash is recorded when used.
+- `page`, `markings`, `watermark` and `allowQuirksMode` are copied from the job. The marking text is recorded because records and data-loss-prevention systems can read it there. It stays in the metadata even if the pages' markings are later removed.
 
 Set `"metadata": "minimal"` to record only the versions and the files' hashes, without names or settings. The entries are added to the end of the PDF as a standard PDF update, so the bytes that FOP or Chromium wrote are unchanged. Finishers run afterwards and can change the metadata. See [decision 0023](docs/decisions/0023-metadata.md).
 

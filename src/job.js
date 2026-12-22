@@ -1,5 +1,6 @@
 import { readFile, realpath } from 'node:fs/promises'
 import { posix, resolve, sep } from 'node:path'
+import { WATERMARK_PRESETS } from './docbook/watermark.js'
 
 /** The job itself is wrong. Retrying it unchanged will not help. */
 export class JobError extends Error {}
@@ -38,12 +39,19 @@ function required(value, where) {
 export const isDocBook = (job) => /\.(xml|dbk)$/i.test(job?.document ?? '')
 
 export function validate(job) {
-  only(job, 'job', 'document', 'allowQuirksMode', 'metadata', 'fonts', 'styles', 'style', 'scripts', 'page', 'markings', 'target')
+  only(job, 'job', 'document', 'allowQuirksMode', 'metadata', 'fonts', 'styles', 'style', 'scripts', 'page', 'markings', 'watermark', 'target')
   required(job?.document, 'document')
   if (![undefined, true, false].includes(job.allowQuirksMode)) throw new JobError('Invalid allowQuirksMode.')
   if (![undefined, 'full', 'minimal'].includes(job.metadata)) throw new JobError('metadata must be "full" or "minimal".')
   // For DocBook, styles are data that docbook/styles.js checks. For HTML, they are CSS files.
   if (!isDocBook(job)) list(job.styles, 'styles').forEach((path) => required(path, 'styles'))
+  /** Select exactly one built-in document-wide preset for the DocBook publishing route. */
+  if (job.watermark !== undefined) {
+    if (!isDocBook(job)) throw new JobError('watermark can only be used with a DocBook document.')
+    if (typeof job.watermark !== 'string' || !Object.hasOwn(WATERMARK_PRESETS, job.watermark)) {
+      throw new JobError(`watermark must be one of: ${Object.keys(WATERMARK_PRESETS).join(', ')}.`)
+    }
+  }
   list(job.scripts, 'scripts').forEach((path) => required(path, 'scripts'))
   for (const font of list(job.fonts, 'fonts')) {
     only(font, 'font', 'family', 'source', 'weight', 'style')

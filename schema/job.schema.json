@@ -21,6 +21,10 @@
     "scripts": { "$ref": "#/$defs/paths", "description": "HTML scripts run in order. DocBook accepts an empty list but no scripts." },
     "page": { "$ref": "#/$defs/page" },
     "markings": { "type": "object", "description": "Opaque data for the caller's marking function. The default-markings profile describes classification, handling and pages." },
+    "watermark": {
+      "enum": ["DRAFT", "SAMPLE", "COPY", "CONFIDENTIAL", "DO NOT COPY", "DO NOT DISTRIBUTE"],
+      "description": "DocBook only. Selects a diagonal background watermark for every page and takes precedence over draft.mode."
+    },
     "target": { "$ref": "#/$defs/target" }
   },
   "if": {
@@ -51,6 +55,7 @@
   "else": {
     "$comment": "HTML-specific field combinations. Chromium determines which CSS values and fonts can render.",
     "properties": {
+      "watermark": false,
       "styles": { "$ref": "#/$defs/paths" },
       "page": { "type": "object", "properties": { "parts": false } }
     }
