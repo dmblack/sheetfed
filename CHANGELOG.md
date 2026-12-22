@@ -2,6 +2,12 @@
 
 Each release lists the commits since the release before it. A pre-release, such as 2026.12.5-rc.1, lists those since the last tag, and a release those since the last release that was not a pre-release.
 
+## 2026.12.22-rc.1 (2026-12-22)
+
+Changes since 2026.12.9-rc.1.
+
+- [46ca901](https://github.com/dmblack/sheetfed/commit/46ca901) feat: support built-in DocBook watermark presets
+
 ## 2026.12.9-rc.1 (2026-12-09)
 
 Changes since 2026.12.8-rc.2.
