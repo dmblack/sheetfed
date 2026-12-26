@@ -201,6 +201,18 @@ test('a PDF that is rewritten without changes is published', async () => {
   assert.ok(pdf.length > 1000)
 })
 
+/** Checks that adding zero-byte hexadecimal strings does not affect publication of the surrounding glyphs. */
+test('empty hexadecimal strings in a PDF text array are accepted', async () => {
+  /** Wraps a text-showing operand in a TJ array with empty strings and preserves its positioning. */
+  const addEmptyStrings = changeText(0, 0, (command) => {
+    const operand = command.slice(0, -4)
+    const items = operand.startsWith('[') ? operand.slice(1, -1) : operand
+    return `[<> ${items} < >] TJ\n`
+  })
+  await run(job('<p>Text with empty strings.</p>'), addEmptyStrings)
+  assert.ok(addEmptyStrings.changes > 0)
+})
+
 test('text removed from the finished PDF is refused', async () => {
   const remove = changeText(1, 3, () => '')
   await assert.rejects(run(job(body), remove), /Some text in the finished PDF is missing, repeated, cut off, printed over other text or cannot be checked:[^]*<p> "Paragraph \d+: [^"]*" is missing\. It should be on or after page 2[^]*\nChromium can lose or repeat text where pages break/)
