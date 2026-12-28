@@ -153,7 +153,7 @@ For example, add `"javaInitialHeapMb": 256` and `"javaMaxHeapMb": 2048` to a too
 
 Each heap limit applies to one JVM, and does not cap its native memory, Sheetfed's Node process or concurrent jobs. Java still inherits the caller's environment, including standard JVM option variables; control that environment when predictable sizing is required. Size the processes together for the available host memory. Java-reported memory exhaustion fails publishing with `error.code === 'ERR_JAVA_OUT_OF_MEMORY'` in the library, or exit code `1` in the CLI. Its message preserves the memory cause even when a long stack trace pushes it outside the normal last 20 lines; the library error's `output` retains the full tool output, with `exitCode` and `signal` when available. A process killed without a Java memory diagnostic is not automatically classified as out of memory.
 
-Sheetfed uses the DocBook XSL stylesheets for XSLT 1.0, not their successor xslTNG, whose print output needs a commercial formatter. See [decision 0027](docs/decisions/0027-docbook-xsl-and-fop-not-xsltng.md).
+Sheetfed prints DocBook through XSL-FO, which is made for paged publications, with the DocBook XSL stylesheets for XSLT 1.0 and FOP. It does not print through HTML and CSS. For that reason it does not use xslTNG, the successor to those stylesheets, which prints through HTML and a CSS formatter. See [decision 0038](docs/decisions/0038-print-through-xsl-fo.md).
 
 ### Styles
 

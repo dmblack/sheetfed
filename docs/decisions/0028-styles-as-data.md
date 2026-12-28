@@ -73,4 +73,4 @@ Two needed templates:
 
 - Data cannot change the structure, the order of parts or generated text. That still needs XSL from the caller.
 - Wrapping an element for `roles` suits properties that are inherited or that apply to the whole element, such as fonts, colours, indents and spacing. It cannot change how the DocBook XSL stylesheets build the element inside.
-- The interface is tied to the DocBook XSL stylesheets. It will not carry over to other stylesheets ([decision 0027](0027-docbook-xsl-and-fop-not-xsltng.md)).
+- The interface is tied to the DocBook XSL stylesheets. It will not carry over to other stylesheets ([decision 0038](0038-print-through-xsl-fo.md)).

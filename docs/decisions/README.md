@@ -38,7 +38,7 @@ Readiness to prepare the first release candidate does not change the individual 
 | [0024](0024-check-the-finished-pdf.md) | Check the text in the finished PDF | Accepted (refuse missing, repeated and uncheckable text); Implemented (details) |
 | [0025](0025-check-that-printed-text-can-be-seen.md) | Check that the printed text can be seen | Accepted (refuse cut off text and text printed over other text); Implemented (details) |
 | [0026](0026-publish-docbook-with-apache-fop.md) | Publish DocBook with Apache FOP | Accepted (DocBook with FOP is the default way to publish; HTML with Chromium stays for now); Implemented (details) |
-| [0027](0027-docbook-xsl-and-fop-not-xsltng.md) | Keep the DocBook XSL stylesheets and FOP for print, not DocBook xslTNG, and need no commercial tools | Accepted |
+| [0027](0027-docbook-xsl-and-fop-not-xsltng.md) | Keep the DocBook XSL stylesheets and FOP for print, not DocBook xslTNG, and need no commercial tools | Accepted; Replaced by 0038 |
 | [0028](0028-styles-as-data.md) | Give DocBook styles as data, in the DocBook XSL stylesheets' own terms | Accepted; Implemented. The JSON Schema is completed by 0036 |
 | [0029](0029-where-each-part-is-printed.md) | Give where each part of a DocBook document is printed | Accepted (regions for each part with an id, from FOP's one layout); Implemented (details) |
 | [0030](0030-every-font-is-supplied.md) | Supply every font, and give the fonts, images and glyphs that the pages use | Accepted; Implemented (details) |
@@ -49,3 +49,4 @@ Readiness to prepare the first release candidate does not change the individual 
 | [0035](0035-require-tested-release-distributions.md) | Require tested npm, Linux and Windows packages in every release | Accepted; Implemented (gates, archive identity and assembly). GitHub rehearsal and provenance verified through [0037](0037-rehearse-releases-and-require-distributions.md); tagged draft creation pending |
 | [0036](0036-publish-the-supported-input-contract.md) | Publish supported inputs and core/default-markings job schemas | Accepted; Implemented (documentation, packaged schemas and tests) |
 | [0037](0037-rehearse-releases-and-require-distributions.md) | Rehearse release assembly without a release and require distribution checks before merging | Accepted; Implemented. Main ruleset, GitHub rehearsal and downloaded provenance verified for c4122afe; tag validation, draft creation and tagged recovery pending |
+| [0038](0038-print-through-xsl-fo.md) | Print DocBook through XSL-FO, which is made for paged publications, not through HTML and CSS; need no commercial tools | Accepted |
