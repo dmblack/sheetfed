@@ -2,6 +2,15 @@
 
 Each release lists the commits since the release before it. A pre-release, such as 2026.12.5-rc.1, lists those since the last tag, and a release those since the last release that was not a pre-release.
 
+## 2026.12.29-rc.1 (2026-12-29)
+
+Changes since 2026.12.22-rc.1.
+
+- [516e08e](https://github.com/dmblack/sheetfed/commit/516e08e) feat: support independently validated DocBook PDF/A
+- [70041bb](https://github.com/dmblack/sheetfed/commit/70041bb) docs: note what Ubuntu 24.04 needs for the npm package
+- [d23cd49](https://github.com/dmblack/sheetfed/commit/d23cd49) docs: print through XSL-FO because it is made for pages (0038)
+- [601154d](https://github.com/dmblack/sheetfed/commit/601154d) Accept empty PDF text strings
+
 ## 2026.12.22-rc.1 (2026-12-22)
 
 Changes since 2026.12.9-rc.1.

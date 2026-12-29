@@ -32,10 +32,10 @@ Each [GitHub release](https://github.com/dmblack/sheetfed/releases) has three pa
 
 The distributions do not include the examples. To try one, download [examples/docbook](examples/docbook) from this repository. Installing on a clean computer, and on Windows using folders whose names contain spaces, have not been tested yet.
 
-**The npm package** is attached to the release, not published on the npm registry. Its URL works once the release candidate is published:
+**The npm package** is attached to the release, not published on the npm registry. Install the latest published candidate:
 
 ```sh
-# Install the library and CLI once this RC has been published.
+# Install the library and CLI from the published 2026.12.22-rc.1 candidate.
 npm install https://github.com/dmblack/sheetfed/releases/download/2026.12.22-rc.1/sheetfed-2026.12.22-rc.1.tgz
 ```
 

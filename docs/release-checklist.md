@@ -6,7 +6,7 @@ Every release requires the npm package and tested Linux x64 and Windows x64 dist
 
 The previous candidate, [`2026.12.22-rc.1`](https://github.com/dmblack/sheetfed/releases/tag/2026.12.22-rc.1), was published as a prerelease. The current candidate must repeat the PR and tagged-draft checks for its own source and assets.
 
-Before candidate preparation, the PDF/A changes passed 440 source tests on Linux with Chromium, including actual FOP 2.10 and veraPDF 1.28.2 validation of all three profiles. The test image also passed 27 PDF/A, schema and tools tests with networking disabled. These checks do not establish Windows PDF/A behavior or replace candidate PR and tagged-draft checks.
+Before candidate preparation, the PDF/A changes passed 440 source tests on Linux with Chromium, including actual FOP 2.10 and veraPDF 1.28.2 validation of all three profiles. The test image also passed 27 PDF/A, schema and tools tests with networking disabled. After splitting the integration test into independently timed checks, the staged feature commit passed the pre-commit suite on both Chromium and Chromium Headless Shell, and all 13 release-tooling regression tests passed. These checks do not establish Windows PDF/A behavior or replace candidate PR and tagged-draft checks.
 
 The production changes at `fc661d57cb150e4207a969c00fab9115febf33fa` passed [CI 48208378254](https://github.com/dmblack/sheetfed/actions/runs/48208378254): 426 source tests and 19 installed-CLI tests per browser, plus the complete 1,588-page catalog with a 2 GiB Java heap. [Distributions 48208378472](https://github.com/dmblack/sheetfed/actions/runs/48208378472) passed 73 native tests per platform and Windows' full suite with 420 passes and six expected platform skips. Those results establish preparation evidence for the production changes; the release commit and downloaded candidate need their own later checks.
 
@@ -27,7 +27,7 @@ The completed rehearsal applies to [c4122afe7dff4454de8994c83f74113993b9ba3f](ht
 - [x] Windows 11 Intel/AMD x64 desktop published the five-page DocBook sample; its pages matched the Linux reference and were inspected visually ([details](decisions/0037-rehearse-releases-and-require-distributions.md#desktop-and-visual-checks))
 - [x] The rehearsal Linux distribution published the two-page HTML example with caller-supplied Chromium; both pages, markings, page break and numbering were inspected visually ([details](decisions/0037-rehearse-releases-and-require-distributions.md#desktop-and-visual-checks))
 - [x] First-release recovery plan recorded: there is no earlier published release to roll back to; preserve protected tags, fix forward in a new RC and verify its assets before publication ([process](releasing.md#first-release-recovery))
-- [ ] Prepare `2026.12.29-rc.1` in `CHANGELOG.md` and review its changes for readers
+- [x] Prepare `2026.12.29-rc.1` in `CHANGELOG.md` and review its changes for readers
 
 ## Candidate PR checks
 
