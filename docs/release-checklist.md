@@ -2,9 +2,9 @@
 
 Complete each phase before taking its next action. Preparing a candidate, testing its pull request, checking its tagged draft and approving a stable release are separate steps. An unticked item is unfinished for that phase; later phases do not prevent candidate preparation.
 
-Every release requires the npm package and tested Linux x64 and Windows x64 distributions, with both inventories ([0032](decisions/0032-self-contained-distributions.md) and [0035](decisions/0035-require-tested-release-distributions.md)). The candidate being prepared is `2026.12.29-rc.1`, with optional independently validated DocBook PDF/A-1b, 2b and 3b. The owner excluded macOS from this release's scope on 2026-12-09.
+Every release requires the npm package and tested Linux x64 and Windows x64 distributions, with both inventories ([0032](decisions/0032-self-contained-distributions.md) and [0035](decisions/0035-require-tested-release-distributions.md)). The candidate being prepared is `2026.12.29-rc.2`, with optional independently validated DocBook PDF/A-1b, 2b and 3b. The owner excluded macOS from this release's scope on 2026-12-09.
 
-The previous candidate, [`2026.12.22-rc.1`](https://github.com/dmblack/sheetfed/releases/tag/2026.12.22-rc.1), was published as a prerelease. The current candidate must repeat the PR and tagged-draft checks for its own source and assets.
+The previous published candidate, [`2026.12.22-rc.1`](https://github.com/dmblack/sheetfed/releases/tag/2026.12.22-rc.1), was published as a prerelease. The `2026.12.29-rc.1` draft remains unpublished: its [tagged workflow](https://github.com/dmblack/sheetfed/actions/runs/52438273721) passed and all ten downloaded assets passed checksum and live attestation checks, but the SBOM omitted the caller-supplied veraPDF validator and the manifest omitted its tested version. Preserve that protected tag and repeat the PR and tagged-draft checks for the corrected candidate's own source and assets. The tagged PDF/A integration tests ran on Linux; the Windows distribution checks did not establish Windows PDF/A behavior.
 
 Before candidate preparation, the PDF/A changes passed 440 source tests on Linux with Chromium, including actual FOP 2.10 and veraPDF 1.28.2 validation of all three profiles. The test image also passed 27 PDF/A, schema and tools tests with networking disabled. After splitting the integration test into independently timed checks, the staged feature commit passed the pre-commit suite on both Chromium and Chromium Headless Shell, and all 13 release-tooling regression tests passed. These checks do not establish Windows PDF/A behavior or replace candidate PR and tagged-draft checks.
 
@@ -27,7 +27,7 @@ The completed rehearsal applies to [c4122afe7dff4454de8994c83f74113993b9ba3f](ht
 - [x] Windows 11 Intel/AMD x64 desktop published the five-page DocBook sample; its pages matched the Linux reference and were inspected visually ([details](decisions/0037-rehearse-releases-and-require-distributions.md#desktop-and-visual-checks))
 - [x] The rehearsal Linux distribution published the two-page HTML example with caller-supplied Chromium; both pages, markings, page break and numbering were inspected visually ([details](decisions/0037-rehearse-releases-and-require-distributions.md#desktop-and-visual-checks))
 - [x] First-release recovery plan recorded: there is no earlier published release to roll back to; preserve protected tags, fix forward in a new RC and verify its assets before publication ([process](releasing.md#first-release-recovery))
-- [x] Prepare `2026.12.29-rc.1` in `CHANGELOG.md` and review its changes for readers
+- [ ] Prepare `2026.12.29-rc.2` in `CHANGELOG.md` and review its changes for readers
 
 ## Candidate PR checks
 
