@@ -41,6 +41,8 @@ npm install https://github.com/dmblack/sheetfed/releases/download/2026.12.9-rc.1
 
 Then use `npx sheetfed` for the command line, and `import { publish } from 'sheetfed'` for the library. The tool adapters are `sheetfed/fop` and `sheetfed/chromium`, and the default markings are `sheetfed/markings`.
 
+**Ubuntu 24.04.** Its `nodejs` package is version 18, older than the Node 26 the npm package needs. Node 26 from nodejs.org also needs `libatomic1`, which a base system lacks. With the DocBook packages listed under [Tools and fonts](#tools-and-fonts) and the FOP setting given there, an npm package built from commit d23cd49 published DocBook on a clean `ubuntu:24.04` system on 29 December 2026. Its PDF had the same text, and the same pages at 60 dpi, as the PDF made from the same DocBook and job on Debian 13 with FOP 2.10.
+
 See [packaging and releasing](docs/releasing.md) for what each package contains and how to check a download.
 
 ## Quick start
@@ -144,6 +146,7 @@ The tools are given in a JSON file. [ci/tools.json](ci/tools.json) has the paths
 ```
 
 - `saxon`, `jing` and `fop` are jar files, which Sheetfed runs with `java`, so no shell scripts are needed. FOP's jar must be in the same folder as its libraries, as Debian's is. `jing` and `fop` can also be commands, such as Debian's `/usr/bin/jing` and `/usr/bin/fop`.
+- On Ubuntu 24.04, FOP 2.8's `/usr/share/java/fop.jar` does not start as a jar: FOP stops with its own message, `fop.jar not found in directory`. Use `"fop": "/usr/bin/fop"` there. As a command, FOP cannot take the heap settings below.
 - A path that starts with `./` or `../` is relative to the tools file. In a program, `readToolsFile(file)` from `sheetfed/fop` reads such a file.
 - `javaInitialHeapMb` and `javaMaxHeapMb` optionally set each JVM's initial and maximum heap, in MiB (1,048,576 bytes), using `-Xms` and `-Xmx` directly on the command line. Values must be non-negative safe integers; `0` or omission leaves the corresponding option unset. When both are nonzero, the initial heap must not exceed the maximum. Nonzero heap settings require jar paths for both `jing` and `fop`, because executable wrappers manage their own JVM arguments.
 - `fonts` lists the TrueType and OpenType files that FOP may use, by family, `weight` (`normal`, `bold` or `100` to `900`) and `style` (`normal`, `italic` or `oblique`). FOP is given these and the job's `fonts`, and no others: it never looks for fonts on the computer. A job's font replaces a tools font with the same family, weight and style.
