@@ -27,7 +27,7 @@ The completed rehearsal applies to [c4122afe7dff4454de8994c83f74113993b9ba3f](ht
 - [x] Windows 11 Intel/AMD x64 desktop published the five-page DocBook sample; its pages matched the Linux reference and were inspected visually ([details](decisions/0037-rehearse-releases-and-require-distributions.md#desktop-and-visual-checks))
 - [x] The rehearsal Linux distribution published the two-page HTML example with caller-supplied Chromium; both pages, markings, page break and numbering were inspected visually ([details](decisions/0037-rehearse-releases-and-require-distributions.md#desktop-and-visual-checks))
 - [x] First-release recovery plan recorded: there is no earlier published release to roll back to; preserve protected tags, fix forward in a new RC and verify its assets before publication ([process](releasing.md#first-release-recovery))
-- [ ] Prepare `2026.12.29-rc.2` in `CHANGELOG.md` and review its changes for readers
+- [x] Prepare `2026.12.29-rc.2` in `CHANGELOG.md` and review its changes for readers
 
 ## Candidate PR checks
 
