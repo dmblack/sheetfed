@@ -1,6 +1,6 @@
 # 0034: Validate delivered PDFs with a final finisher
 
-- **Status:** Accepted (use a final validating finisher); Implemented (helper and documentation)
+- **Status:** Accepted for caller-supplied checks; supplemented by [0039](0039-validated-pdfa.md) for built-in final PDF/A validation
 - **Date:** 2026-12-07
 - **Supplements:** [0008](0008-finishers-and-pdfa.md) and the text and layout checks in [0024](0024-check-the-finished-pdf.md), [0025](0025-check-that-printed-text-can-be-seen.md) and [0026](0026-publish-docbook-with-apache-fop.md)
 

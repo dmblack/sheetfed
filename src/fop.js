@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
+import { validatePdfA } from './pdfa.js'
 
 /**
  * Optional launcher for the tools that publish DocBook: Java, Saxon, Jing, the DocBook XSL stylesheets, the
@@ -17,6 +18,7 @@ import { dirname, join, resolve } from 'node:path'
  *             /usr/share/java/fop.jar is.
  * docbookXsl  Folder of the DocBook XSL stylesheets for DocBook 5, with fo/docbook.xsl inside.
  * docbookRng  DocBook 5 RELAX NG schema.
+ * veraPdf     Optional installed veraPDF Greenfield CLI application jar, required for PDF/A jobs.
  * fonts       The font files that FOP may use, besides the job's: a list of { family, path, weight, style }. weight
  *             is normal, bold or 100 to 900, and style is normal, italic or oblique; both are normal if not given.
  *             FOP is given these fonts and the job's, and no others: it does not look for fonts on the computer, so
@@ -28,14 +30,16 @@ import { dirname, join, resolve } from 'node:path'
  * @param {object} [options] Caller-supplied tool paths, fonts and Java heap settings.
  * @param {number} [options.javaInitialHeapMb=0] Initial Java heap in MiB, or zero to leave it unset.
  * @param {number} [options.javaMaxHeapMb=0] Maximum Java heap in MiB, or zero to leave it unset.
+ * @param {string} [options.veraPdf] Installed veraPDF Greenfield application jar for final PDF/A validation.
  * @returns {object} DocBook tool adapter with validation, transformation, rendering and version functions.
  * @throws {Error} If a required path or Java heap setting is invalid.
  */
-export function fop({ java = 'java', javaInitialHeapMb = 0, javaMaxHeapMb = 0, saxon, jing, fop: command, docbookXsl, docbookRng, fonts = [] } = {}) {
+export function fop({ java = 'java', javaInitialHeapMb = 0, javaMaxHeapMb = 0, saxon, jing, fop: command, docbookXsl, docbookRng, fonts = [], veraPdf } = {}) {
   for (const [name, value] of Object.entries({ saxon, jing, fop: command, docbookXsl, docbookRng })) {
     if (typeof value !== 'string' || !value) throw new Error(`The FOP tools need a path for ${name}.`)
   }
   if (!Array.isArray(fonts)) throw new Error('The FOP tools\' fonts must be a list.')
+  if (veraPdf !== undefined && (typeof veraPdf !== 'string' || !isJar(veraPdf))) throw new Error('veraPdf must be the path to the veraPDF Greenfield application jar.')
   const heap = heapArguments(javaInitialHeapMb, javaMaxHeapMb)
   if (heap.length && (!isJar(jing) || !isJar(command))) {
     throw new Error('Java heap settings require jar paths for jing and fop. Executable wrappers control their own JVM arguments.')
@@ -50,6 +54,16 @@ export function fop({ java = 'java', javaInitialHeapMb = 0, javaMaxHeapMb = 0, s
   return {
     stylesheet: join(docbookXsl, 'fo', 'docbook.xsl'),
     fonts: fonts.map((font, index) => fontFile(font, `fonts[${index}]`)),
+    ...(veraPdf ? {
+      /**
+       * Validates final PDF bytes with the caller-supplied independent veraPDF installation.
+       * @param {Buffer} pdf Final published bytes.
+       * @param {string} profile Requested PDF/A profile.
+       * @param {AbortSignal} [signal] Cancels validation.
+       * @returns {Promise<void>} Resolves after the selected profile confirms conformance.
+       */
+      validatePdfA: (pdf, profile, signal) => validatePdfA(pdf, profile, { java, javaArguments, jar: veraPdf, signal })
+    } : {}),
     /**
      * Reads tool identities using the same Java heap settings as the publishing stages.
      * @param {AbortSignal} [signal] Cancels the version probes.

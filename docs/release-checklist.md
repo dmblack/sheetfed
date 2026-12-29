@@ -2,9 +2,11 @@
 
 Complete each phase before taking its next action. Preparing a candidate, testing its pull request, checking its tagged draft and approving a stable release are separate steps. An unticked item is unfinished for that phase; later phases do not prevent candidate preparation.
 
-Every release requires the npm package and tested Linux x64 and Windows x64 distributions, with both inventories ([0032](decisions/0032-self-contained-distributions.md) and [0035](decisions/0035-require-tested-release-distributions.md)). The candidate being prepared is `2026.12.9-rc.1`, with configurable Java heaps, clearer memory errors, a full NIST catalog benchmark, and fixes for output aliases and BOM-encoded job scripts. The owner excluded macOS from this release's scope on 2026-12-09.
+Every release requires the npm package and tested Linux x64 and Windows x64 distributions, with both inventories ([0032](decisions/0032-self-contained-distributions.md) and [0035](decisions/0035-require-tested-release-distributions.md)). The candidate being prepared is `2026.12.29-rc.1`, with optional independently validated DocBook PDF/A-1b, 2b and 3b. The owner excluded macOS from this release's scope on 2026-12-09.
 
-The previous candidate, `2026.12.8-rc.2`, was published as a prerelease after its tagged workflow and independent checks of all ten assets passed; [PR #3](https://github.com/dmblack/sheetfed/pull/3) records that evidence. The earlier drafts remain unpublished. The current candidate must repeat the PR and tagged-draft checks for its own source and assets.
+The previous candidate, [`2026.12.22-rc.1`](https://github.com/dmblack/sheetfed/releases/tag/2026.12.22-rc.1), was published as a prerelease. The current candidate must repeat the PR and tagged-draft checks for its own source and assets.
+
+Before candidate preparation, the PDF/A changes passed 440 source tests on Linux with Chromium, including actual FOP 2.10 and veraPDF 1.28.2 validation of all three profiles. The test image also passed 27 PDF/A, schema and tools tests with networking disabled. These checks do not establish Windows PDF/A behavior or replace candidate PR and tagged-draft checks.
 
 The production changes at `fc661d57cb150e4207a969c00fab9115febf33fa` passed [CI 48208378254](https://github.com/dmblack/sheetfed/actions/runs/48208378254): 426 source tests and 19 installed-CLI tests per browser, plus the complete 1,588-page catalog with a 2 GiB Java heap. [Distributions 48208378472](https://github.com/dmblack/sheetfed/actions/runs/48208378472) passed 73 native tests per platform and Windows' full suite with 420 passes and six expected platform skips. Those results establish preparation evidence for the production changes; the release commit and downloaded candidate need their own later checks.
 
@@ -16,7 +18,7 @@ The completed rehearsal applies to [c4122afe7dff4454de8994c83f74113993b9ba3f](ht
 
 - [x] Owner authorized a new release candidate and publication after fresh checks on 2026-12-09; macOS is outside this release's scope. This does not change the individual [decision statuses](decisions/README.md)
 - [x] Name: Sheetfed; licence: MIT; [mission](mission.md) agreed; owner chose not to do a trademark check
-- [x] Date versions agreed, such as `2026.12.7-rc.1`; PDF/A remains out of scope
+- [x] Date versions agreed, such as `2026.12.7-rc.1`; PDF/A scope was later changed by [0039](decisions/0039-validated-pdfa.md)
 - [x] Release contents agreed: npm, Linux x64 and Windows x64 packages, plus both inventories
 - [x] The `main` ruleset requires `test` and `distribution-checks`; the latter requires the build and both platform jobs to succeed (verified again 2026-12-09; [0037](decisions/0037-rehearse-releases-and-require-distributions.md))
 - [x] Manual GitHub rehearsal passed npm tests, both platform jobs, exact-artifact assembly, signing and verification ([run 47747988333](https://github.com/dmblack/sheetfed/actions/runs/47747988333/attempts/1), source `c4122afe7dff4454de8994c83f74113993b9ba3f`)
@@ -25,7 +27,7 @@ The completed rehearsal applies to [c4122afe7dff4454de8994c83f74113993b9ba3f](ht
 - [x] Windows 11 Intel/AMD x64 desktop published the five-page DocBook sample; its pages matched the Linux reference and were inspected visually ([details](decisions/0037-rehearse-releases-and-require-distributions.md#desktop-and-visual-checks))
 - [x] The rehearsal Linux distribution published the two-page HTML example with caller-supplied Chromium; both pages, markings, page break and numbering were inspected visually ([details](decisions/0037-rehearse-releases-and-require-distributions.md#desktop-and-visual-checks))
 - [x] First-release recovery plan recorded: there is no earlier published release to roll back to; preserve protected tags, fix forward in a new RC and verify its assets before publication ([process](releasing.md#first-release-recovery))
-- [x] Prepare `2026.12.9-rc.1` in `CHANGELOG.md` and review its changes for readers
+- [ ] Prepare `2026.12.29-rc.1` in `CHANGELOG.md` and review its changes for readers
 
 ## Candidate PR checks
 

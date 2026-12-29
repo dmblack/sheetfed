@@ -111,6 +111,10 @@ async function publishJob(input, { fop, browser, root, files, stylesheets = [], 
   if (!root) throw new Error('A root folder is required.')
   const job = structuredClone(input)
   validate(job)
+  /** PDF/A requests must have an independent final-artifact validator before publishing starts. */
+  if (job.target.conformance && typeof fop?.validatePdfA !== 'function') {
+    throw new Error('PDF/A publishing requires veraPDF in the FOP tools configuration.')
+  }
   await untilStopped(signal, () => applyPolicies(policies, job))
   const marks = composeMarkings(markings, job)
   requireFinishers(job.target, finishers)
@@ -126,10 +130,10 @@ async function publishJob(input, { fop, browser, root, files, stylesheets = [], 
     }))
     const published = await untilStopped(signal, () => publishDocBook(job, { tools: fop, read, marks, signal, layout, stylesheets: supplied.map(({ bytes }) => bytes) }), 0)
     laidOut = published.layout && { layout: published.layout, intermediate: published.intermediate, glyphs: published.glyphs, resources: published.resources }
-    pdf = setFopFileId(job.target.date ? setFopDates(published.pdf, job.target.date) : published.pdf)
+    pdf = setFopFileId(job.target.date ? setFopDates(published.pdf, job.target.date, job.target.conformance) : published.pdf)
     const tools = `${published.tools.fop}; ${published.tools.saxon}; DocBook XSL ${published.tools.docbookXsl}; Java ${published.tools.java}`
     pdf = addMetadata(pdf, {
-      producer: `Sheetfed ${VERSION}; ${published.tools.fop}`,
+      producer: job.target.conformance ? undefined : `Sheetfed ${VERSION}; ${published.tools.fop}`,
       details: describe(job, {
         version: VERSION, tools, hashes: published.hashes, images: published.images,
         stylesheets: supplied.map(({ name, bytes }) => ({ name, hash: createHash('sha256').update(bytes).digest('hex') }))
@@ -147,6 +151,8 @@ async function publishJob(input, { fop, browser, root, files, stylesheets = [], 
     pdf = Buffer.from(await untilStopped(signal, () => run(pdf, structuredClone(job), read, signal)))
     if (!pdf.subarray(0, 5).equals(Buffer.from('%PDF-'))) throw new Error(`Finisher "${name}" did not return a PDF.`)
   }
+  /** Validate exactly the bytes to be returned, after metadata and every finisher. */
+  if (job.target.conformance) await untilStopped(signal, () => fop.validatePdfA(pdf, job.target.conformance, signal), 0)
   return layout ? { pdf, ...laidOut } : { pdf }
 }
 
@@ -520,9 +526,14 @@ function pageCss({ size, orientation, margins, border, padding, numbers } = {}) 
   return `@page { ${rules.filter(Boolean).join(' ')} }`
 }
 
-// FOP writes the current time and time zone, in the document information and its XMP metadata. Each replacement
-// is the same length, so PDF offsets and stream lengths stay valid.
-function setFopDates(pdf, date) {
+/**
+ * Replaces FOP's document information and XMP dates without changing PDF offsets or stream lengths.
+ * @param {Buffer} pdf PDF rendered by FOP.
+ * @param {string} date UTC date with whole seconds.
+ * @param {string} [conformance] Requested PDF/A profile, whose XMP may include an RDF date sequence.
+ * @returns {Buffer} PDF bytes with the requested dates.
+ */
+function setFopDates(pdf, date, conformance) {
   const digits = date.replace(/\D/g, '')
   const iso = date.replace('Z', '')
   let count = 0
@@ -535,7 +546,15 @@ function setFopDates(pdf, date) {
       count += 1
       return `${key}${iso}${zone === 'Z' ? 'Z' : '+00:00'}<`
     })
-  if (count !== 4) throw new Error(`Expected 4 PDF dates from FOP but found ${count}.`)
+    /** FOP wraps the Dublin Core date in an RDF sequence when a PDF/A profile is enabled. */
+    .replace(/(<dc:date>\s*<rdf:Seq>\s*<rdf:li>)\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d([+-]\d\d:\d\d|Z)(<\/rdf:li>\s*<\/rdf:Seq>\s*<\/dc:date>)/g, (_, before, zone, after) => {
+      count += 1
+      return `${before}${iso}${zone === 'Z' ? 'Z' : '+00:00'}${after}`
+    })
+  /** FOP adds a Dublin Core date only when the document supplies one. */
+  if (conformance ? count !== 3 && count !== 4 : count !== 4) {
+    throw new Error(`Expected ${conformance ? '3 or 4' : '4'} PDF dates from FOP but found ${count}.`)
+  }
   return Buffer.from(changed, 'latin1')
 }
 

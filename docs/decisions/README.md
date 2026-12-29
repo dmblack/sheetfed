@@ -19,7 +19,8 @@ Readiness to prepare the first release candidate does not change the individual 
 | [0005](0005-pagination.md) | Use Chromium's page layout, without paged.js | Accepted |
 | [0006](0006-markings-and-strict-mode.md) | Print markings in page margin boxes | Accepted (portable, replaceable styles); Implemented (details). The strict mode decision was accepted, then replaced by [0017](0017-pluggable-policies.md) |
 | [0007](0007-file-and-network-access.md) | Load files only from the job folder or the caller | Accepted (file sources); Implemented (details) |
-| [0008](0008-finishers-and-pdfa.md) | Use finishers for attachments, and leave PDF/A to callers | Accepted |
+| [0008](0008-finishers-and-pdfa.md) | Use finishers for attachments, and leave PDF/A to callers | Partly superseded by 0039 |
+| [0039](0039-validated-pdfa.md) | Generate and independently validate optional DocBook PDF/A | Accepted |
 | [0009](0009-reproducibility.md) | Support reproducible output without guaranteeing it | Accepted. The part about not checking PDFs has been replaced by [0020](0020-page-numbers-and-footnotes.md) and [0021](0021-missing-characters-and-unsupported-features.md) |
 | [0010](0010-node-and-single-binary.md) | Write in plain JavaScript and release a Node binary | Accepted (plain JavaScript); Replaced (the binary) by 0031 |
 | [0011](0011-starting-and-stopping.md) | Define clear results, errors and stop behaviour | Accepted |

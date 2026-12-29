@@ -112,6 +112,10 @@ export async function publishDocBook(job, { tools, read, marks, signal, layout =
 
     // The page count in "N / M" is the last page of an empty block at the end of the document.
     let fo = retargetReferences(removeLostDestinations(fixSpaces(await readFile(file('document.fo'), 'utf8'))), document.parents)
+    /** DocBook XSL emits a plain Dublin Core title, but PDF/A requires a language alternative. */
+    if (job.target.conformance) {
+      fo = fo.replace(/<dc:title>([^<]*)<\/dc:title>/g, '<dc:title><rdf:Alt><rdf:li xml:lang="x-default">$1</rdf:li></rdf:Alt></dc:title>')
+    }
     if (turned.length) fo = addTurnedPageMasters(fo, TURNED)
     const end = fo.lastIndexOf('</fo:flow>')
     if (end < 0) throw new Error('The DocBook stylesheets made no pages.')
@@ -145,7 +149,7 @@ export async function publishDocBook(job, { tools, read, marks, signal, layout =
     const families = new Set(fonts.map(({ family }) => family.toLowerCase()))
     refuseAll('The XSL-FO names fonts that are not in the job\'s fonts or the tools\' fonts', [...namedFamilies(fo)]
       .filter((family) => !families.has(family.toLowerCase())))
-    await writeFile(file('fop.xconf'), fopConfig(fonts, imageBase))
+    await writeFile(file('fop.xconf'), fopConfig(fonts, imageBase, job.target.conformance))
     const laidOut = await refuseFailure('Apache FOP', fopProblems, () => tools.layout(file('document.fo'), file('fop.xconf'), file('document.if'), signal))
     const rendered = await refuseFailure('Apache FOP', fopProblems, () => tools.render(file('document.if'), file('fop.xconf'), file('document.pdf'), signal))
     refuseAll('Apache FOP reported problems', [...fopProblems(laidOut), ...fopProblems(rendered)])
@@ -559,11 +563,12 @@ ${turned.length ? `  <!-- Each part that the job turns, and everything in it, is
  * Configures FOP with only the supplied fonts and the document's resource base.
  * @param {Array<{url: string, family: string, weight: string, style: string}>} fonts Explicit font faces.
  * @param {string} base File URL of the folder containing the document's images.
+ * @param {string} [conformance] Requested PDF/A profile, when archival output is enabled.
  * @returns {string} Complete FOP configuration XML.
  */
-function fopConfig(fonts, base) {
+function fopConfig(fonts, base, conformance) {
   const embedded = fonts.map(({ url, family, weight, style }) =>
-    `<font embed-url="${escape(url)}" kerning="yes"><font-triplet name="${escape(family)}" style="${escape(style)}" weight="${weight}"/></font>`).join('')
+    `<font${conformance === 'PDF/A-1b' ? ' embedding-mode="full"' : ''} embed-url="${escape(url)}" kerning="yes"><font-triplet name="${escape(family)}" style="${escape(style)}" weight="${weight}"/></font>`).join('')
   return `<?xml version="1.0" encoding="UTF-8"?>
 <fop version="1.0">
   <base>${escape(base)}</base>
@@ -572,6 +577,7 @@ function fopConfig(fonts, base) {
   <accessibility>true</accessibility>
   <renderers>
     <renderer mime="application/pdf">
+      ${conformance ? `<pdf-a-mode>${conformance}</pdf-a-mode>` : ''}
       <version>1.4</version>
       <fonts>${embedded}</fonts>
     </renderer>

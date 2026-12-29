@@ -16,6 +16,15 @@ after(() => root && rmSync(root, { recursive: true, force: true }))
 
 const PATHS = { saxon: 'saxon.jar', jing: 'jing.jar', fop: 'fop.jar', docbookXsl: 'xsl', docbookRng: 'docbook.rng' }
 
+/** Makes the independent PDF/A validator available only when its application jar is configured. */
+test('veraPDF is an optional jar in the DocBook tools', () => {
+  assert.equal(fop(PATHS).validatePdfA, undefined)
+  assert.equal(typeof fop({ ...PATHS, veraPdf: 'validator.jar' }).validatePdfA, 'function')
+  for (const veraPdf of ['', null, true, 'validator']) {
+    assert.throws(() => fop({ ...PATHS, veraPdf }), /veraPdf must be/)
+  }
+})
+
 /**
  * Captures the actual spawn arguments while controlling tool output without installing Java on the test host.
  * Tests run sequentially in this file; restoration also refreshes the adapter's named built-in import.

@@ -7,6 +7,9 @@ echo "node $(node --version), npm $(npm --version)"
 dpkg-query -W chromium chromium-headless-shell fonts-dejavu-core fonts-dejavu-extra fonts-freefont-ttf fonts-liberation \
   default-jre-headless docbook-xsl-ns docbook5-xml fop jing libsaxonhe-java
 export FOP_TOOLS=ci/tools.json
+# Release CI must exercise real PDF/A validation, not silently skip the integration test.
+: "${VERAPDF_JAR:?Set VERAPDF_JAR to the veraPDF Greenfield application jar.}"
+export VERAPDF_JAR
 
 package="$(sh ci/pack.sh)"
 # Install the package as a user would, without the network: it has no dependencies.

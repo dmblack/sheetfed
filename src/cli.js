@@ -15,7 +15,7 @@ const HELP = `Usage: sheetfed <job.json> <output.pdf> --tools <tools.json> [opti
 
 Use - as the output to write the PDF to standard output. Messages go to standard error.
 
-  --tools <file>        JSON with the paths of java, saxon, jing, fop, docbookXsl, docbookRng and fonts;
+  --tools <file>        JSON with the paths of java, saxon, jing, fop, docbookXsl, docbookRng, fonts and optional veraPdf;
                         paths that start with ./ or ../ are relative to the file. Default: SHEETFED_TOOLS
   --layout <file>       DocBook: also write where each part with an xml:id is printed, as JSON
   --intermediate <file> DocBook: also write the pages as FOP laid them out, in FOP's intermediate format (XML)

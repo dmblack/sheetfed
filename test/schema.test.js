@@ -80,6 +80,22 @@ test('watermark presets are accepted only for DocBook jobs', () => {
   }
 })
 
+/** Keeps both authoring schemas and runtime validation aligned on supported archival profiles. */
+test('PDF/A profiles are accepted only for DocBook documents', () => {
+  for (const conformance of ['PDF/A-1b', 'PDF/A-2b', 'PDF/A-3b']) {
+    const target = { type: 'pdf', conformance }
+    accept(docbook({ target }))
+    accept(docbook({ target }), true)
+    reject(html({ target }))
+    assert.throws(() => validate(html({ target })), /DocBook/)
+  }
+  for (const conformance of ['PDF/A-1a', 'PDF/A-2u', 'PDF/A-4', true, null]) {
+    const target = { type: 'pdf', conformance }
+    reject(docbook({ target }))
+    assert.throws(() => validate(docbook({ target })), /target.conformance must be/)
+  }
+})
+
 /** Ensures typos, missing required fields and invalid nested values cannot silently pass authoring checks. */
 test('schema and job validator reject malformed fields, types and dates', () => {
   const cases = [

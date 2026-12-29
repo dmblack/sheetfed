@@ -13,7 +13,7 @@ Adopt the [mission](../mission.md), including why the project exists, its publis
 
 ## Consequences
 
-- PDF/A is out of scope, and `target.conformance` has been removed. See [0008](0008-finishers-and-pdfa.md).
+- PDF/A was originally outside scope; optional independently validated DocBook PDF/A is now supported. See [0039](0039-validated-pdfa.md).
 - Advice about keeping published PDFs and their records has been removed. Hashes for Sheetfed's own releases remain, because they help people verify downloads.
 - Changes to the mission need a new decision record.
 

@@ -33,4 +33,6 @@ A feature belongs in the core only if the answer to all three questions is yes:
 
 If any answer is no, leave it to the caller or a supplied tool. Any exception needs a decision record that explains why.
 
-**The included environment policy is the only agreed exception.** It helps administrators ensure that Sheetfed is used in line with its environment. It is optional, separate from the core, and can be replaced by library callers. The core only runs the policies it is given and does not know their rules. This exception does not set a precedent for other compliance features. See [decision 0017](decisions/0017-pluggable-policies.md).
+The included environment policy is one agreed exception. It helps administrators ensure that Sheetfed is used in line with its environment. It is optional, separate from the core, and can be replaced by library callers. The core only runs the policies it is given and does not know their rules. See [decision 0017](decisions/0017-pluggable-policies.md).
+
+Optional DocBook PDF/A is another exception: a requested archival profile must be checked on the delivered PDF, after every finisher. Sheetfed supplies the integration while the caller supplies the independent validator. See [decision 0039](decisions/0039-validated-pdfa.md). These exceptions do not establish a general requirement for other compliance features.

@@ -20,6 +20,7 @@ export function describe(job, { version, browser, tools, hashes, stylesheets = [
     if (job.page) details.page = job.page
     if (job.markings) details.markings = job.markings
     if (job.watermark) details.watermark = job.watermark
+    if (job.target?.conformance) details.conformance = job.target.conformance
     if (job.allowQuirksMode) details.allowQuirksMode = true
   }
   return details
@@ -35,8 +36,8 @@ export function addMetadata(pdf, { producer, details }) {
   const root = /\/Root\s+(\d+ \d+ R)/.exec(trailer)?.[1] ?? fail('it has no root')
   const info = /\/Info\s+(\d+) 0 R/.exec(trailer)?.[1]
   const id = /\/ID\s*(\[[^\]]*\])/.exec(trailer)?.[1]
-  const kept = (info ? readEntries(readDictionary(Number(info)), fail) : []).filter(([name]) => !['Producer', 'Sheetfed'].includes(name))
-  const entries = [...kept, ['Producer', pdfString(producer)], ['Sheetfed', pdfString(JSON.stringify(details))]]
+  const kept = (info ? readEntries(readDictionary(Number(info)), fail) : []).filter(([name]) => name !== 'Sheetfed' && (name !== 'Producer' || producer === undefined))
+  const entries = [...kept, ...(producer === undefined ? [] : [['Producer', pdfString(producer)]]), ['Sheetfed', pdfString(JSON.stringify(details))]]
 
   let text = pdf.toString('latin1')
   if (!text.endsWith('\n')) text += '\n'
