@@ -2,6 +2,15 @@
 
 Each release lists the commits since the release before it. A pre-release, such as 2026.12.5-rc.1, lists those since the last tag, and a release those since the last release that was not a pre-release.
 
+## 2026.12.29-rc.2 (2026-12-29)
+
+Changes since 2026.12.29-rc.1.
+
+This candidate includes the optional, independently validated DocBook PDF/A-1b, PDF/A-2b and PDF/A-3b support introduced in the unpublished 2026.12.29-rc.1 draft. See its section below for the other changes since the last published candidate.
+
+- [f414423](https://github.com/dmblack/sheetfed/commit/f414423) docs: record the PDF/A inventory candidate finding
+- [26c90e6](https://github.com/dmblack/sheetfed/commit/26c90e6) fix: record tested veraPDF in release inventory
+
 ## 2026.12.29-rc.1 (2026-12-29)
 
 Changes since 2026.12.22-rc.1.

@@ -12,7 +12,7 @@ npm install https://github.com/dmblack/sheetfed/releases/download/2026.12.9-rc.1
 npx sheetfed --version
 ```
 
-The npm package needs caller-supplied tools and fonts. The platform distributions include Node and the DocBook tools and fonts: unpack one and run `bin/sheetfed` on Linux or `bin/sheetfed.cmd` on Windows. HTML publishing still needs a caller-supplied Chromium. Each release's `manifest.json` records the tested npm environment; each platform's inventory records its bundled versions and operating-system requirements.
+The npm package needs caller-supplied tools and fonts. The platform distributions include Node and the DocBook tools and fonts: unpack one and run `bin/sheetfed` on Linux or `bin/sheetfed.cmd` on Windows. HTML publishing still needs a caller-supplied Chromium; PDF/A publishing requires a separately supplied veraPDF JAR on both platforms. Each release's `manifest.json` records the tested npm environment, including the veraPDF version reported by the tested JAR; each platform's inventory records its bundled versions and operating-system requirements.
 
 ## Check a download
 
@@ -35,7 +35,7 @@ The first command checks that the files match the published hashes. The second c
 | `sheetfed-<version>-<platform>.cdx.json` | CycloneDX 1.6 inventory for that distribution, identical to its embedded `inventory.json` |
 | `distributions.json` | The source commit, tested npm archive hash, and archive and inventory hashes for both platforms |
 | `manifest.json` | The commit; the npm test environment; immutable workflow artifact IDs; verified distribution identities; and the size and hash of the other files |
-| `sbom.cdx.json` | CycloneDX 1.6 software bill of materials: the package and the hash of every file in it; Node, which runs it; the browsers, DocBook tools and fonts that the caller supplies, which are not included, at the versions it was tested with; and npm and Poppler, which only made and tested it |
+| `sbom.cdx.json` | CycloneDX 1.6 software bill of materials: the package and the hash of every file in it; Node, which runs it; the browsers, DocBook tools, veraPDF and fonts that the caller supplies, which are not included, at the versions it was tested with; and npm and Poppler, which only made and tested it |
 | `CHANGELOG.md` | The release's section of the changelog: the commits since the release before it |
 | `SHA256SUMS` | Hashes of all the other files |
 
@@ -140,13 +140,13 @@ The [release checklist](release-checklist.md) separates RC preparation, candidat
 `make release` and `make tag` do the steps on your computer, like this:
 
 1. Review the checklist's RC-preparation evidence and remaining validation limits. The owner's readiness for the first RC authorizes its preparation; individual ADR statuses remain as recorded.
-2. On `development`, with no uncommitted changes, run `make release VERSION=2026.12.29-rc.1` for the current candidate. It adds a section for the release to the top of `CHANGELOG.md`, from the commits since the last release, shows it, and commits it as `chore: release <version>`. Review that section to complete RC preparation. For later candidates, `make release` chooses today's next RC. Use `FINAL=1 make release` for today's stable version after stable validation, or `make release VERSION=<version>` to choose. To see the section first, without changing anything, run `make changelog`.
+2. On `development`, with no uncommitted changes, run `make release VERSION=2026.12.29-rc.2` for the current candidate. It adds a section for the release to the top of `CHANGELOG.md`, from the commits since the last release, shows it, and commits it as `chore: release <version>`. Review that section to complete RC preparation. For later candidates, `make release` chooses today's next RC. Use `FINAL=1 make release` for today's stable version after stable validation, or `make release VERSION=<version>` to choose. To see the section first, without changing anything, run `make changelog`.
 3. Push `development`, and open a pull request to `main`:
 
    ```sh
    # Push the prepared candidate and request the required main-branch checks.
    git push origin development
-   gh pr create --base main --head development --title "Release 2026.12.29-rc.1"
+   gh pr create --base main --head development --title "Release 2026.12.29-rc.2"
    ```
 
    Complete the candidate-PR phase: the pull request must pass CI's `test` check and `distribution-checks`, and its changes and changelog must be reviewed. The latter check requires the distribution build and both native platform jobs to succeed. Merge it with a merge commit. Pushes to `development` are not tested on GitHub, so run the tests locally first, with `make test` or `make check`. This step prepares the candidate on `main`; it creates no tag or release.

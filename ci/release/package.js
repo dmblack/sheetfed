@@ -15,6 +15,8 @@ const [version, dist, infoFile, logFile, bundles, contextFile] = process.argv.sl
 assert.match(version ?? '', /^[A-Za-z0-9._-]+$/, 'The version is not valid.')
 assert.ok(bundles, 'Release packaging requires tested Linux and Windows distributions.')
 const info = JSON.parse(readFileSync(infoFile, 'utf8'))
+assert.match(info.testedWith?.veraPDF ?? '', /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/,
+  'build-info.json must record the tested veraPDF version.')
 const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex')
 const git = (...args) => execFileSync('git', args, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()
 const writeJson = (name, value) => writeFileSync(join('release', name), `${JSON.stringify(value, null, 2)}\n`)
@@ -93,6 +95,8 @@ function makeSbom() {
     return { type: 'application', 'bom-ref': ref, name, version: number, purl: ref, scope, description,
       properties: [property('included', 'false'), property('use', use)] }
   }
+  /** Identify the tested Greenfield application with its actual Maven coordinates. */
+  const veraPdf = `pkg:maven/org.verapdf.apps/greenfield-apps@${encodeURIComponent(info.testedWith.veraPDF)}`
   const supplied = [
     debian('chromium', 'optional', 'Browser for HTML documents, supplied by the caller', 'html'),
     debian('chromium-headless-shell', 'optional', 'Browser for HTML documents, supplied by the caller', 'html'),
@@ -100,6 +104,10 @@ function makeSbom() {
     debian('libsaxonhe-java', 'optional', 'Saxon HE, the XSLT processor for DocBook, supplied by the caller', 'docbook'),
     debian('jing', 'optional', 'Jing, which validates DocBook, supplied by the caller', 'docbook'),
     debian('fop', 'optional', 'Apache FOP, which lays out and prints DocBook, supplied by the caller', 'docbook'),
+    { type: 'application', 'bom-ref': veraPdf, name: 'veraPDF', version: info.testedWith.veraPDF,
+      purl: veraPdf, scope: 'optional',
+      description: 'Validates final PDF/A documents, supplied by the caller',
+      properties: [property('included', 'false'), property('use', 'pdfa')] },
     debian('docbook-xsl-ns', 'optional', 'The DocBook XSL stylesheets, supplied by the caller', 'docbook'),
     debian('docbook5-xml', 'optional', 'The DocBook 5 schema, supplied by the caller', 'docbook'),
     debian('fonts-liberation', 'optional', "Fonts of Sheetfed's default DocBook house style, supplied by the caller", 'docbook'),
