@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -16,6 +16,7 @@ import { checkDistributionHashes, createDistributionManifest, verifyDistribution
 const VERSION = '2026.12.7-rc.1'
 const COMMIT = 'a'.repeat(40)
 const ASSEMBLER = resolve(import.meta.dirname, 'package.js')
+const BUILD_INFO = resolve(import.meta.dirname, 'build-info.js')
 
 /** Returns SHA-256 for fixture bytes or a file's contents supplied by the caller. */
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
@@ -136,7 +137,7 @@ function workflowFixture(t, { kind = 'rehearsal', changeNotes } = {}) {
   const packages = ['chromium', 'chromium-headless-shell', 'default-jre-headless', 'libsaxonhe-java', 'jing', 'fop',
     'docbook-xsl-ns', 'docbook5-xml', 'fonts-liberation', 'fonts-dejavu-core', 'fonts-dejavu-extra', 'fonts-freefont-ttf', 'poppler-utils']
   write(join(dist, 'build-info.json'), JSON.stringify({ node: '26.13.0', npm: '11.0.0', java: 'Fixture Java',
-    testedWith: Object.fromEntries(packages.map((name) => [name, '1.0'])) }))
+    testedWith: { ...Object.fromEntries(packages.map((name) => [name, '1.0'])), veraPDF: '1.28.2' } }))
   const args = [ASSEMBLER, version, dist, join(dist, 'build-info.json'), join(dist, 'test.log'), f.bundles,
     join(dist, 'release-context.json')]
   return { ...f, env, context, dist, notes, args }
@@ -250,7 +251,7 @@ test('assembly includes all deliverables and checksums, and creates no release w
   const packages = ['chromium', 'chromium-headless-shell', 'default-jre-headless', 'libsaxonhe-java', 'jing', 'fop',
     'docbook-xsl-ns', 'docbook5-xml', 'fonts-liberation', 'fonts-dejavu-core', 'fonts-dejavu-extra', 'fonts-freefont-ttf', 'poppler-utils']
   write(join(f.root, 'build-info.json'), JSON.stringify({ node: '26.13.0', npm: '11.0.0', java: 'Fixture Java',
-    testedWith: Object.fromEntries(packages.map((name) => [name, '1.0'])) }))
+    testedWith: { ...Object.fromEntries(packages.map((name) => [name, '1.0'])), veraPDF: '1.28.2' } }))
   const args = [ASSEMBLER, VERSION, f.root, 'build-info.json', 'test.log', f.bundles]
   const result = spawnSync(process.execPath, args, { cwd: f.root, encoding: 'utf8' })
   assert.equal(result.status, 0, result.stderr)
@@ -258,6 +259,13 @@ test('assembly includes all deliverables and checksums, and creates no release w
   execFileSync('sha256sum', ['--check', '--strict', 'SHA256SUMS'], { cwd: release })
   const manifest = JSON.parse(readFileSync(join(release, 'manifest.json')))
   assert.equal(manifest.commit, commit)
+  assert.equal(manifest.testedWith.veraPDF, '1.28.2')
+  const sbom = JSON.parse(readFileSync(join(release, 'sbom.cdx.json')))
+  const validator = sbom.components.find(({ name }) => name === 'veraPDF')
+  assert.equal(validator?.version, manifest.testedWith.veraPDF)
+  assert.equal(validator.scope, 'optional')
+  assert.ok(validator.properties.some(({ name, value }) => name === 'sheetfed:included' && value === 'false'))
+  assert.ok(sbom.dependencies.find(({ ref }) => ref === sbom.metadata.component['bom-ref']).dependsOn.includes(validator['bom-ref']))
   for (const platform of ['linux-x64', 'win-x64']) {
     assert.ok(manifest.files.some(({ name }) => name === `sheetfed-${VERSION}-${platform}.cdx.json`))
   }
@@ -270,6 +278,55 @@ test('assembly includes all deliverables and checksums, and creates no release w
   assert.notEqual(refused.status, 0)
   assert.match(refused.stderr, /Missing or unexpected/)
   assert.equal(existsSync(release), false)
+})
+
+/** Assembly must refuse missing or invalid validator versions instead of releasing incomplete evidence. */
+test('assembly requires the tested veraPDF version', (t) => {
+  const f = workflowFixture(t)
+  const file = join(f.dist, 'build-info.json')
+  const info = JSON.parse(readFileSync(file))
+  for (const version of [undefined, '', 'unknown', '1.28.2 extra']) {
+    info.testedWith.veraPDF = version
+    writeFileSync(file, JSON.stringify(info))
+    const result = assemble(f)
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /must record the tested veraPDF version/)
+    assert.equal(existsSync(join(f.root, 'release')), false)
+  }
+})
+
+/** Build metadata must query the selected JAR and fail on missing or unrecognizable validator output. */
+test('build metadata records the version reported by the configured veraPDF JAR', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'sheetfed-build-info-test-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const bin = join(root, 'bin')
+  mkdirSync(bin)
+  /** Supply deterministic external tool responses while recording the exact JAR passed to Java. */
+  for (const [name, script] of Object.entries({
+    npm: 'printf "11.0.0\\n"',
+    'dpkg-query': 'printf "1.0\\n"',
+    java: 'if [ "$1" = -version ]; then printf "Fixture Java\\n" >&2; else printf "%s\\n" "$@" > "$SHEETFED_PROBE_ARGUMENTS"; printf "%s\\n" "$SHEETFED_PROBE_OUTPUT"; fi'
+  })) {
+    const executable = join(bin, name)
+    writeFileSync(executable, `#!/bin/sh\n${script}\n`)
+    chmodSync(executable, 0o755)
+  }
+  const jar = join(root, 'configured validator.jar')
+  const argumentsFile = join(root, 'arguments')
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, VERAPDF_JAR: jar,
+    SHEETFED_PROBE_ARGUMENTS: argumentsFile, SHEETFED_PROBE_OUTPUT: 'veraPDF 9.8.7' }
+  /** Execute the production metadata command with the fixture's selected environment. */
+  const runInfo = (vars) => spawnSync(process.execPath, [BUILD_INFO], { cwd: root, encoding: 'utf8', env: vars })
+  const success = runInfo(env)
+  assert.equal(success.status, 0, success.stderr)
+  assert.equal(JSON.parse(success.stdout).testedWith.veraPDF, '9.8.7')
+  assert.ok(readFileSync(argumentsFile, 'utf8').split('\n').includes(jar))
+  const missing = runInfo({ ...env, VERAPDF_JAR: '' })
+  assert.notEqual(missing.status, 0)
+  assert.match(missing.stderr, /VERAPDF_JAR must identify/)
+  const malformed = runInfo({ ...env, SHEETFED_PROBE_OUTPUT: 'unknown validator' })
+  assert.notEqual(malformed.status, 0)
+  assert.match(malformed.stderr, /did not report a recognizable version/)
 })
 
 /** Rehearsal assembly binds temporary tested notes, real archives and canonical run identity into the final manifest. */
