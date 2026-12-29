@@ -78,8 +78,15 @@ export function validate(job) {
     text(part.orientation, `page.parts.${id}.orientation`, /^(portrait|landscape)$/)
   }
   only(job.markings, 'markings', ...Object.keys(job.markings ?? {})) // The marking function checks the fields.
-  only(job.target, 'target', 'type', 'date', 'attachments')
+  only(job.target, 'target', 'type', 'date', 'attachments', 'conformance')
   if (job.target?.type !== 'pdf') throw new JobError('target.type must be "pdf".')
+  /** Restrict archival profiles to the publishing engine that can produce them. */
+  if (job.target.conformance !== undefined) {
+    if (!isDocBook(job)) throw new JobError('target.conformance can only be used with a DocBook document.')
+    if (!['PDF/A-1b', 'PDF/A-2b', 'PDF/A-3b'].includes(job.target.conformance)) {
+      throw new JobError('target.conformance must be PDF/A-1b, PDF/A-2b or PDF/A-3b.')
+    }
+  }
   if (job.target.date !== undefined) {
     // A PDF date has whole seconds, and Sheetfed writes it in place of the date the tool wrote, at the same length.
     const time = new Date(job.target.date)

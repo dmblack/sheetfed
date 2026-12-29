@@ -6,7 +6,7 @@ A job describes the document, styles, fonts, page settings and markings. Callers
 
 Sheetfed only publishes. Convert application data to DocBook or HTML before calling it. Writing, approving, storing and managing documents belong to the calling application. See the [mission](docs/mission.md).
 
-**Status:** working prototype. This revision targets release candidate `2026.12.9-rc.1`, with configurable Java heaps, clearer memory errors, a full NIST catalog benchmark, and fixes for output aliases and BOM-encoded job scripts. The job format may change; see the [release checklist](docs/release-checklist.md) for validation requirements, the [previous release evidence](https://github.com/dmblack/sheetfed/pull/3), and the [design decisions](docs/decisions/README.md). This release targets Linux and Windows; macOS is outside its scope.
+**Status:** working prototype. This revision is being prepared as release candidate `2026.12.29-rc.1`, with optional, independently validated PDF/A for DocBook. The job format may change; see the [release checklist](docs/release-checklist.md) for validation requirements and the [design decisions](docs/decisions/README.md). This release targets Linux and Windows; macOS is outside its scope.
 
 ## Install
 
@@ -22,24 +22,26 @@ Each [GitHub release](https://github.com/dmblack/sheetfed/releases) has three pa
 
 ```sh
 # Linux: publish a DocBook job with the unpacked distribution's tools.
-./sheetfed-2026.12.9-rc.1-linux-x64/bin/sheetfed job.json out.pdf
+./sheetfed-2026.12.22-rc.1-linux-x64/bin/sheetfed job.json out.pdf
 ```
 
 ```powershell
 # Windows PowerShell: publish a DocBook job with the bundled tools.
-.\sheetfed-2026.12.9-rc.1-win-x64\bin\sheetfed.cmd job.json out.pdf
+.\sheetfed-2026.12.22-rc.1-win-x64\bin\sheetfed.cmd job.json out.pdf
 ```
 
 The distributions do not include the examples. To try one, download [examples/docbook](examples/docbook) from this repository. Installing on a clean computer, and on Windows using folders whose names contain spaces, have not been tested yet.
 
-**The npm package** is attached to the release, not published on the npm registry. Its URL works once the release candidate is published:
+**The npm package** is attached to the release, not published on the npm registry. Install the latest published candidate:
 
 ```sh
-# Install the library and CLI once this RC has been published.
-npm install https://github.com/dmblack/sheetfed/releases/download/2026.12.9-rc.1/sheetfed-2026.12.9-rc.1.tgz
+# Install the library and CLI from the published 2026.12.22-rc.1 candidate.
+npm install https://github.com/dmblack/sheetfed/releases/download/2026.12.22-rc.1/sheetfed-2026.12.22-rc.1.tgz
 ```
 
 Then use `npx sheetfed` for the command line, and `import { publish } from 'sheetfed'` for the library. The tool adapters are `sheetfed/fop` and `sheetfed/chromium`, and the default markings are `sheetfed/markings`.
+
+**Ubuntu 24.04.** Its `nodejs` package is version 18, older than the Node 26 the npm package needs. Node 26 from nodejs.org also needs `libatomic1`, which a base system lacks. With the DocBook packages listed under [Tools and fonts](#tools-and-fonts) and the FOP setting given there, an npm package built from commit d23cd49 published DocBook on a clean `ubuntu:24.04` system on 29 December 2026. Its PDF had the same text, and the same pages at 60 dpi, as the PDF made from the same DocBook and job on Debian 13 with FOP 2.10.
 
 See [packaging and releasing](docs/releasing.md) for what each package contains and how to check a download.
 
@@ -118,6 +120,7 @@ Only `document` and `target.type` are required. Unknown fields are errors, so a 
 | `watermark` | Optional DocBook preset printed diagonally behind the text on every page. See [Pages, markings and images](#pages-markings-and-images). |
 | `metadata` | How much to record in the PDF's metadata: `"full"` (the default) or `"minimal"`. See [Metadata](#metadata). |
 | `target.date` | Replaces the dates that FOP or Chromium writes in the PDF, so that output can be reproduced. Whole seconds in UTC, such as `2026-12-01T00:00:00Z`. Without it, the current time is used. |
+| `target.conformance` | Optional DocBook PDF/A profile: `"PDF/A-1b"`, `"PDF/A-2b"` or `"PDF/A-3b"`. Requires veraPDF; see [PDF/A](#pdfa). |
 | `target.attachments` | Files to embed: `name`, `source`, and optional `mediaType` and `description`. Needs a [finisher](#finishers). |
 | `style`, `scripts`, `allowQuirksMode` | HTML only. See [HTML](#html). |
 
@@ -144,16 +147,17 @@ The tools are given in a JSON file. [ci/tools.json](ci/tools.json) has the paths
 ```
 
 - `saxon`, `jing` and `fop` are jar files, which Sheetfed runs with `java`, so no shell scripts are needed. FOP's jar must be in the same folder as its libraries, as Debian's is. `jing` and `fop` can also be commands, such as Debian's `/usr/bin/jing` and `/usr/bin/fop`.
+- On Ubuntu 24.04, FOP 2.8's `/usr/share/java/fop.jar` does not start as a jar: FOP stops with its own message, `fop.jar not found in directory`. Use `"fop": "/usr/bin/fop"` there. As a command, FOP cannot take the heap settings below.
 - A path that starts with `./` or `../` is relative to the tools file. In a program, `readToolsFile(file)` from `sheetfed/fop` reads such a file.
 - `javaInitialHeapMb` and `javaMaxHeapMb` optionally set each JVM's initial and maximum heap, in MiB (1,048,576 bytes), using `-Xms` and `-Xmx` directly on the command line. Values must be non-negative safe integers; `0` or omission leaves the corresponding option unset. When both are nonzero, the initial heap must not exceed the maximum. Nonzero heap settings require jar paths for both `jing` and `fop`, because executable wrappers manage their own JVM arguments.
 - `fonts` lists the TrueType and OpenType files that FOP may use, by family, `weight` (`normal`, `bold` or `100` to `900`) and `style` (`normal`, `italic` or `oblique`). FOP is given these and the job's `fonts`, and no others: it never looks for fonts on the computer. A job's font replaces a tools font with the same family, weight and style.
 - A family that the XSL-FO names but that no font supplies is refused, and so is a weight or style of a family that was not supplied. The default house style uses Liberation Serif, Sans and Mono, and DejaVu Sans for symbols, each in four styles. Generic families, such as `serif`, are printed with the Liberation fonts. See [decision 0030](docs/decisions/0030-every-font-is-supplied.md).
 
-For example, add `"javaInitialHeapMb": 256` and `"javaMaxHeapMb": 2048` to a tools file to request a 256 MiB initial heap and a 2 GiB maximum. CLI callers use that file with `--tools`. Library callers can supply the same settings to `fop()`, or override a tools file with `readToolsFile(file, { javaInitialHeapMb: 256, javaMaxHeapMb: 2048 })`; an override of `0` clears a file's value. Sheetfed supplies no heap environment-variable defaults or free-form JVM arguments. The settings apply to Saxon, Jing, FOP and their version probes, and are not job fields or PDF metadata. They do not change publication output identity; callers should keep them out of publication cache keys.
+For example, add `"javaInitialHeapMb": 256` and `"javaMaxHeapMb": 2048` to a tools file to request a 256 MiB initial heap and a 2 GiB maximum. CLI callers use that file with `--tools`. Library callers can supply the same settings to `fop()`, or override a tools file with `readToolsFile(file, { javaInitialHeapMb: 256, javaMaxHeapMb: 2048 })`; an override of `0` clears a file's value. Sheetfed supplies no heap environment-variable defaults or free-form JVM arguments. The settings apply to Saxon, Jing, FOP, their version probes and veraPDF, and are not job fields or PDF metadata. They do not change publication output identity; callers should keep them out of publication cache keys.
 
 Each heap limit applies to one JVM, and does not cap its native memory, Sheetfed's Node process or concurrent jobs. Java still inherits the caller's environment, including standard JVM option variables; control that environment when predictable sizing is required. Size the processes together for the available host memory. Java-reported memory exhaustion fails publishing with `error.code === 'ERR_JAVA_OUT_OF_MEMORY'` in the library, or exit code `1` in the CLI. Its message preserves the memory cause even when a long stack trace pushes it outside the normal last 20 lines; the library error's `output` retains the full tool output, with `exitCode` and `signal` when available. A process killed without a Java memory diagnostic is not automatically classified as out of memory.
 
-Sheetfed uses the DocBook XSL stylesheets for XSLT 1.0, not their successor xslTNG, whose print output needs a commercial formatter. See [decision 0027](docs/decisions/0027-docbook-xsl-and-fop-not-xsltng.md).
+Sheetfed prints DocBook through XSL-FO, which is made for paged publications, with the DocBook XSL stylesheets for XSLT 1.0 and FOP. It does not print through HTML and CSS. For that reason it does not use xslTNG, the successor to those stylesheets, which prints through HTML and a CSS formatter. See [decision 0038](docs/decisions/0038-print-through-xsl-fo.md).
 
 ### Styles
 
@@ -433,7 +437,13 @@ Finishers and policies are code, so a job file cannot name them. Pass them to th
 
 A validation command must leave its input unchanged, and exit non-zero if any check fails. The helper refuses a failure or a changed input, removes its temporary files, and returns the original PDF bytes on success. A validator that reports problems only in its output needs an adapter that gives a failing exit code. The caller chooses what the final check covers.
 
-PDF/A is outside Sheetfed's scope. Callers who need it can supply a converting finisher and a validating one. See [decision 0008](docs/decisions/0008-finishers-and-pdfa.md).
+## PDF/A
+
+For DocBook, set `target.conformance` to `"PDF/A-1b"`, `"PDF/A-2b"` or `"PDF/A-3b"`. It is optional; omitting it produces the usual PDF. Sheetfed asks FOP to render that profile and uses [veraPDF](https://verapdf.org/) to check the finished bytes against the chosen profile after metadata and all finishers. Publishing fails if veraPDF is missing, fails to run, cannot validate the file, or reports nonconformance. An attachment finisher must itself produce an attachment acceptable to the selected profile. PDF/A validation does not establish accessibility or the accuracy of document content.
+
+Install the [veraPDF Greenfield CLI](https://docs.verapdf.org/install/) separately and add `"veraPdf"` to the DocBook tools JSON, with the path to its `bin/greenfield-apps-<version>.jar`, for example `"/opt/verapdf/bin/greenfield-apps-1.28.2.jar"`. The same setting can be supplied to `fop()` or as an override to `readToolsFile()`. Relative paths beginning with `./` or `../` are relative to the tools file. The published distributions do not currently bundle veraPDF; add its path to the distribution's tools file or provide a tools file with `--tools` or `SHEETFED_TOOLS`. Version 1.28.2 is covered by the PDF/A tests. Sheetfed runs its CLI through the configured Java without a shell and uses a private temporary configuration and PDF copy.
+
+PDF/A-1b embeds complete fonts, which can make files larger and may be refused if a font cannot be embedded that way. Some documents, images, styles or finishers may not be compatible with a requested profile; the validation failure stops publishing. The `a` and `u` profiles and the Chromium HTML route are not supported by this option. See [decision 0039](docs/decisions/0039-validated-pdfa.md).
 
 ## Running and stopping
 
@@ -478,6 +488,7 @@ Sheetfed: {"sheetfed":"development","tools":"Apache FOP 2.10; Saxon-HE 9.9.1.5J;
 - Each job file is recorded with the SHA-256 hash of the bytes that were used, so a reader can check that they have the same document, images, stylesheets and scripts. For DocBook, `styles` are recorded as they are, and the caller's XSL stylesheets as `stylesheets`, by name and hash. For HTML, files that the document's files load, fonts and `style` values are not recorded.
 - Names come from the job or Sheetfed's staged watermark assets. The watermark asset's hash is recorded when used.
 - `page`, `markings`, `watermark` and `allowQuirksMode` are copied from the job. The marking text is recorded because records and data-loss-prevention systems can read it there. It stays in the metadata even if the pages' markings are later removed.
+- For PDF/A, `Producer` retains FOP's value so it matches the XMP metadata; the Sheetfed entry still records its version and, in full metadata, the requested conformance profile.
 
 Set `"metadata": "minimal"` to record only the versions and the files' hashes, without names or settings. The entries are added to the end of the PDF as a standard PDF update, so the bytes that FOP or Chromium wrote are unchanged. Finishers run afterwards and can change the metadata. See [decision 0023](docs/decisions/0023-metadata.md).
 

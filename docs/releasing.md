@@ -140,13 +140,13 @@ The [release checklist](release-checklist.md) separates RC preparation, candidat
 `make release` and `make tag` do the steps on your computer, like this:
 
 1. Review the checklist's RC-preparation evidence and remaining validation limits. The owner's readiness for the first RC authorizes its preparation; individual ADR statuses remain as recorded.
-2. On `development`, with no uncommitted changes, run `make release VERSION=2026.12.9-rc.1` for the current candidate. It adds a section for the release to the top of `CHANGELOG.md`, from the commits since the last release, shows it, and commits it as `chore: release <version>`. Review that section to complete RC preparation. For later candidates, `make release` chooses today's next RC. Use `FINAL=1 make release` for today's stable version after stable validation, or `make release VERSION=<version>` to choose. To see the section first, without changing anything, run `make changelog`.
+2. On `development`, with no uncommitted changes, run `make release VERSION=2026.12.29-rc.1` for the current candidate. It adds a section for the release to the top of `CHANGELOG.md`, from the commits since the last release, shows it, and commits it as `chore: release <version>`. Review that section to complete RC preparation. For later candidates, `make release` chooses today's next RC. Use `FINAL=1 make release` for today's stable version after stable validation, or `make release VERSION=<version>` to choose. To see the section first, without changing anything, run `make changelog`.
 3. Push `development`, and open a pull request to `main`:
 
    ```sh
    # Push the prepared candidate and request the required main-branch checks.
    git push origin development
-   gh pr create --base main --head development --title "Release 2026.12.9-rc.1"
+   gh pr create --base main --head development --title "Release 2026.12.29-rc.1"
    ```
 
    Complete the candidate-PR phase: the pull request must pass CI's `test` check and `distribution-checks`, and its changes and changelog must be reviewed. The latter check requires the distribution build and both native platform jobs to succeed. Merge it with a merge commit. Pushes to `development` are not tested on GitHub, so run the tests locally first, with `make test` or `make check`. This step prepares the candidate on `main`; it creates no tag or release.

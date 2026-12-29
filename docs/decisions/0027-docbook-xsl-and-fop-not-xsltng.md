@@ -1,6 +1,6 @@
 # 0027: Keep the DocBook XSL stylesheets and FOP for print, not DocBook xslTNG
 
-- **Status:** Accepted
+- **Status:** Accepted; Replaced by [decision 0038](0038-print-through-xsl-fo.md), which keeps the outcome and makes XSL-FO being made for pages the main reason
 - **Date:** 2026-12-04
 
 ## Context

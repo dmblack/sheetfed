@@ -1,6 +1,6 @@
 # 0008: Use finishers for attachments, and leave PDF/A to callers
 
-- **Status:** Accepted
+- **Status:** Superseded in part by [0039](0039-validated-pdfa.md) for DocBook PDF/A; attachment handling remains in effect
 - **Date:** 2026-12-01
 
 ## Context

@@ -383,7 +383,7 @@ test('rejects invalid jobs', async () => {
   // A PDF date has whole seconds.
   await bad({ target: { type: 'pdf', date: '2026-12-01T00:00:00.123Z' } }, /target\.date must look like/)
   await bad({ target: { type: 'docx' } }, /target\.type/)
-  await bad({ target: { type: 'pdf', conformance: 'PDF/A-2b' } }, /Unknown field: target\.conformance/)
+  await bad({ target: { type: 'pdf', conformance: 'PDF/A-2b' } }, /target.conformance can only be used with a DocBook document/)
 })
 
 test('any connection can be supplied, and it is always closed', async () => {

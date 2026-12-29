@@ -259,7 +259,8 @@ export function readPdf(pdf) {
           for (const value of token === 'Tj' ? values.slice(-1) : values.slice(values.lastIndexOf('[') + 1)) {
             if (/^[-+.\d]/.test(value)) { across -= (Number(value) / 1000) * size; continue }
             if (!value.startsWith('<')) continue
-            for (const glyph of value.slice(1, -1).match(new RegExp(`.{${bytes * 2}}`, 'g')) ?? (value ? fail('text has an unexpected format') : [])) {
+            /** Treat a zero-byte hexadecimal string as an operand with no glyphs or advance. */
+            for (const glyph of value.slice(1, -1).match(new RegExp(`.{${bytes * 2}}`, 'g')) ?? (value === '<>' ? [] : fail('text has an unexpected format'))) {
               const advance = widths(parseInt(glyph, 16)) * size
               glyphs.push(glyph)
               starts.push(across)

@@ -10,12 +10,13 @@ The tests need:
 - Poppler (`pdftotext`, `pdftoppm`, `pdfinfo` and `pdffonts`) on the `PATH`.
 - a browser in `BROWSER`.
 - the DocBook tools and their fonts in a tools file, `FOP_TOOLS`. The tests use this name; the command line and the distributions' launchers use `SHEETFED_TOOLS`.
+- veraPDF Greenfield 1.28.2's application jar in `VERAPDF_JAR` for the PDF/A integration test. Without it that test is skipped; the CI test image installs a pinned copy and runs the test.
 
 Tool paths come from those settings, so the tests can run on other platforms with other tools.
 
 ```sh
 # Run the source tests with an explicitly supplied browser and DocBook tools.
-BROWSER=/usr/bin/chromium FOP_TOOLS=ci/tools.json npm test
+BROWSER=/usr/bin/chromium FOP_TOOLS=ci/tools.json VERAPDF_JAR=/path/to/greenfield-apps-1.28.2.jar npm test
 ```
 
 Run the tests on each browser you support, because these are different programs:
